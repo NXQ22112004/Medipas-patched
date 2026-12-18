@@ -1,0 +1,116 @@
+package vn.medipass.backend.service;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import vn.medipass.backend.api.ApiDtos;
+import vn.medipass.backend.domain.Account;
+import vn.medipass.backend.repo.AccountRepository;
+import vn.medipass.backend.security.SessionUser;
+
+@Service
+public class AuthService {
+    private static final int MAX_FAILURES = 5;
+    private static final long LOCK_MILLIS = 15 * 60_000L;
+
+    private final AccountRepository accounts;
+    private final PasswordEncoder passwords;
+    private final RefreshTokenService refreshTokens;
+    private final AuditService audit;
+
+    public AuthService(
+        AccountRepository accounts,
+        PasswordEncoder passwords,
+        RefreshTokenService refreshTokens,
+        AuditService audit
+    ) {
+        this.accounts = accounts;
+        this.passwords = passwords;
+        this.refreshTokens = refreshTokens;
+        this.audit = audit;
+    }
+
+    @Transactional(noRollbackFor = ResponseStatusException.class)
+    public ApiDtos.LoginResponse login(ApiDtos.LoginRequest request, String deviceId) {
+        long now = System.currentTimeMillis();
+        Account account = accounts.findByEmailIgnoreCase(request.email().trim()).orElse(null);
+        if (account == null) {
+            audit.record("system", "system", "LOGIN_FAILED", "Không xác thực được tài khoản");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Email hoặc mật khẩu không đúng");
+        }
+        if (account.lockedUntilEpochMs != null && account.lockedUntilEpochMs > now) {
+            audit.record("system", account.id, "ACCOUNT_LOCKED", "Tài khoản đang bị khóa tạm thời");
+            throw new ResponseStatusException(HttpStatus.LOCKED, "Tài khoản tạm khóa, thử lại sau");
+        }
+        if (!account.enabled || !passwords.matches(request.password(), account.passwordHash)) {
+            account.failedLoginAttempts++;
+            if (account.failedLoginAttempts >= MAX_FAILURES) {
+                account.lockedUntilEpochMs = now + LOCK_MILLIS;
+                account.failedLoginAttempts = 0;
+                audit.record("system", account.id, "ACCOUNT_LOCKED", "Khóa 15 phút sau nhiều lần đăng nhập sai");
+            } else {
+                audit.record("system", account.id, "LOGIN_FAILED", "Không xác thực được tài khoản");
+            }
+            accounts.save(account);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Email hoặc mật khẩu không đúng");
+        }
+        if (account.role.name().equals("DOCTOR") && !account.doctorApproved) {
+            audit.record(account.id, account.id, "LOGIN_FAILED", "Tài khoản bác sĩ chưa được admin duyệt");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Tài khoản bác sĩ đang chờ admin duyệt");
+        }
+        account.failedLoginAttempts = 0;
+        account.lockedUntilEpochMs = null;
+        accounts.save(account);
+        audit.record(account.id, account.id, "LOGIN_SUCCESS", "Đăng nhập thành công");
+        RefreshTokenService.IssuedSession issued = refreshTokens.issue(account, deviceId);
+        return new ApiDtos.LoginResponse(
+            issued.accessToken(),
+            "Bearer",
+            issued.accessExpiresAtEpochMs(),
+            issued.refreshToken(),
+            issued.refreshExpiresAtEpochMs(),
+            view(account)
+        );
+    }
+
+    public ApiDtos.RefreshResponse refresh(ApiDtos.RefreshRequest request, String deviceId) {
+        RefreshTokenService.IssuedSession issued = refreshTokens.rotate(request.refreshToken(), deviceId);
+        return new ApiDtos.RefreshResponse(
+            issued.accessToken(),
+            "Bearer",
+            issued.accessExpiresAtEpochMs(),
+            issued.refreshToken(),
+            issued.refreshExpiresAtEpochMs()
+        );
+    }
+
+    @Transactional
+    public void logout(SessionUser user) {
+        Account account = accounts.findById(user.id())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        account.tokenVersion++;
+        accounts.save(account);
+        refreshTokens.revokeAll(account.id);
+        audit.record(account.id, account.id, "LOGOUT", "Đã thu hồi các access token của tài khoản");
+    }
+
+    @Transactional(readOnly = true)
+    public ApiDtos.UserView current(SessionUser user) {
+        Account account = accounts.findById(user.id())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        return view(account);
+    }
+
+    public static ApiDtos.UserView view(Account account) {
+        return new ApiDtos.UserView(
+            account.id,
+            account.email,
+            account.displayName,
+            account.organization,
+            account.role.name(),
+            account.doctorApproved
+        );
+    }
+}

@@ -1,0 +1,156 @@
+package vn.medipass.app
+
+import android.os.Build
+import android.os.Bundle
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.view.MotionEvent
+import android.view.WindowManager
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import vn.medipass.app.security.DeviceIntegrity
+import vn.medipass.app.security.DeviceIntegrityState
+import vn.medipass.app.security.TapjackingProtection
+import vn.medipass.app.ui.MediPassApp
+import vn.medipass.app.ui.theme.MediPassTheme
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+
+class MainActivity : FragmentActivity() {
+  private var deviceIntegrity by mutableStateOf(DeviceIntegrityState())
+  private var rejectingObscuredGesture = false
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    window.decorView.filterTouchesWhenObscured = true
+    enableEdgeToEdge()
+
+    Thread({
+      val result = DeviceIntegrity.detect(applicationContext)
+      runOnUiThread { deviceIntegrity = result }
+    }, "medipass-device-integrity").apply {
+      isDaemon = true
+      start()
+    }
+
+    setContent {
+      MediPassTheme {
+        MediPassApp(
+          onStepUp = { title, onAuthenticated -> authenticateWithKeystore(title, onAuthenticated) },
+          onUnlock = { title, onAuthenticated -> authenticateForUnlock(title, onAuthenticated) },
+          deviceIntegrity = deviceIntegrity
+        )
+      }
+    }
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      val partiallyObscuredFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED
+      } else {
+        0
+      }
+      rejectingObscuredGesture = TapjackingProtection.isObscured(
+        event.flags,
+        MotionEvent.FLAG_WINDOW_IS_OBSCURED,
+        partiallyObscuredFlag
+      )
+    }
+    if (rejectingObscuredGesture) {
+      if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+        rejectingObscuredGesture = false
+      }
+      return true
+    }
+    return super.dispatchTouchEvent(event)
+  }
+
+  private fun authenticateWithKeystore(title: String, onAuthenticated: () -> Unit) {
+    try {
+      val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+      cipher.init(Cipher.ENCRYPT_MODE, getOrCreateStepUpKey())
+      val prompt = BiometricPrompt(
+        this,
+        ContextCompat.getMainExecutor(this),
+        object : BiometricPrompt.AuthenticationCallback() {
+          override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            runCatching {
+              result.cryptoObject?.cipher?.doFinal("MediPass step-up".toByteArray())
+            }.onSuccess { onAuthenticated() }
+          }
+        }
+      )
+      val promptInfo = BiometricPrompt.PromptInfo.Builder()
+        .setTitle(title)
+        .setSubtitle("Xác thực để tiếp tục thao tác nhạy cảm")
+        .setNegativeButtonText("Hủy")
+        .build()
+      prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+    } catch (_: Exception) {
+      // Sensitive actions remain blocked when strong biometric authentication is unavailable.
+    }
+  }
+
+  private fun authenticateForUnlock(title: String, onAuthenticated: () -> Unit) {
+    val prompt = BiometricPrompt(
+      this,
+      ContextCompat.getMainExecutor(this),
+      object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+          onAuthenticated()
+        }
+      }
+    )
+    val builder = BiometricPrompt.PromptInfo.Builder()
+      .setTitle(title)
+      .setSubtitle("Mở khóa bằng sinh trắc học hoặc mã khóa thiết bị")
+    when {
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+        builder.setAllowedAuthenticators(
+          BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        )
+      }
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> builder.setDeviceCredentialAllowed(true)
+      else -> builder.setNegativeButtonText("Hủy")
+    }
+    runCatching { prompt.authenticate(builder.build()) }
+  }
+
+  private fun getOrCreateStepUpKey(): SecretKey {
+    val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    val alias = "medipass_step_up_key"
+    (keyStore.getKey(alias, null) as? SecretKey)?.let { return it }
+    val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+    val spec = KeyGenParameterSpec.Builder(
+      alias,
+      KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+    )
+      .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+      .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+      .setRandomizedEncryptionRequired(true)
+      .setUserAuthenticationRequired(true)
+      .setInvalidatedByBiometricEnrollment(true)
+      .apply {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+        } else {
+          setUserAuthenticationValidityDurationSeconds(-1)
+        }
+      }
+      .build()
+    generator.init(spec)
+    return generator.generateKey()
+  }
+}
