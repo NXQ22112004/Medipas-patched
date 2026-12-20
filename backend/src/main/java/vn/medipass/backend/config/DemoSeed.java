@@ -24,10 +24,10 @@ public class DemoSeed {
         AuditService audit
     ) {
         return arguments -> {
-            Account patient = account(accounts, passwords, "patient-demo", "minh.nguyen@medipass.demo", "Minh Nguyễn", null, Role.PATIENT, false);
-            account(accounts, passwords, "doctor-demo", "tran.vanb@medipass.demo", "BS. Trần Văn B", "Phòng khám B", Role.DOCTOR, true);
-            account(accounts, passwords, "doctor-pending", "nguyen.hai.an@medipass.demo", "BS. Nguyễn Hải An", "Bệnh viện Thành phố", Role.DOCTOR, false);
-            account(accounts, passwords, "admin-demo", "admin@medipass.demo", "Quản trị MediPass", null, Role.ADMIN, false);
+            Account patient = account(accounts, passwords, "patient-demo", "minh.nguyen@medipass.example.com", "Minh Nguyễn", null, Role.PATIENT, false);
+            account(accounts, passwords, "doctor-demo", "tran.vanb@medipass.example.com", "BS. Trần Văn B", "Phòng khám B", Role.DOCTOR, true);
+            account(accounts, passwords, "doctor-pending", "nguyen.hai.an@medipass.example.com", "BS. Nguyễn Hải An", "Bệnh viện Thành phố", Role.DOCTOR, false);
+            account(accounts, passwords, "admin-demo", "admin@medipass.example.com", "Quản trị MediPass", null, Role.ADMIN, false);
 
             if (records.count() == 0) {
                 record(records, patient.id, "Dị ứng", "Thông tin dị ứng", "Penicillin · phản ứng nhẹ");
@@ -50,10 +50,10 @@ public class DemoSeed {
         Role role,
         boolean doctorApproved
     ) {
-        return accounts.findById(id).orElseGet(() -> {
-            Account account = new Account();
+        Account account = accounts.findById(id).orElse(null);
+        if (account == null) {
+            account = new Account();
             account.id = id;
-            account.email = email;
             account.passwordHash = passwords.encode("demo1234");
             account.displayName = name;
             account.organization = organization;
@@ -61,8 +61,9 @@ public class DemoSeed {
             account.enabled = true;
             account.doctorApproved = doctorApproved;
             account.failedLoginAttempts = 0;
-            return accounts.save(account);
-        });
+        }
+        account.email = email;
+        return accounts.save(account);
     }
 
     private static void record(HealthRecordRepository records, String patientId, String scope, String title, String content) {

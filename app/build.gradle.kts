@@ -47,7 +47,7 @@ android {
   buildTypes {
     debug {
       manifestPlaceholders["allowCleartextTraffic"] = "true"
-      buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8080/\"")
+      buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8081/\"")
       buildConfigField("String", "API_CERTIFICATE_PINS", "\"\"")
     }
     release {
