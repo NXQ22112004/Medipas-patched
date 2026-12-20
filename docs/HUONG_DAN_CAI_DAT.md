@@ -88,9 +88,13 @@ Tài liệu này hướng dẫn **từng bước**, dành cho người chưa t�
 Những điều cần biết:
 
 - Lệnh `bootRun` tự dùng profile **local**: CSDL H2 lưu ở `backend/data/`, tự tạo 4 tài khoản demo, cổng **8081**.
+
 - **Khi chưa chọn profile, máy chủ cố ý không chạy.** Việc này tránh vô tình đưa khóa demo lên môi trường thật.
+
 - Muốn xóa sạch dữ liệu để làm lại từ đầu: tắt máy chủ (Ctrl+C), xóa thư mục `backend\data`, rồi chạy lại.
+
 - **Nếu trước đây đã chạy bản gốc, phải xóa `backend\data` một lần**, vì bản vá mở rộng các cột dữ liệu mã hóa (sửa lỗi lưu tiếng Việt dài).
+
 - Để tắt máy chủ, bấm **Ctrl + C** trong cửa sổ PowerShell.
 
 ---
@@ -132,6 +136,7 @@ Không có SMTP thì máy chủ vẫn chạy bình thường, chỉ có nút “
 ## Bước 6. Cài Android Studio và chạy ứng dụng
 
 ### 6.1. Cài Android Studio
+
 1. Tải tại <https://developer.android.com/studio> và cài với lựa chọn **Standard**. Trình cài tự tải Android SDK và trình giả lập (emulator).
 2. Mở Android Studio → **Open** → chọn thư mục `Medipas-patched` (thư mục gốc, không phải `app`).
 3. Chờ thanh dưới cùng chạy xong **Gradle Sync** (lần đầu 5–15 phút). Nếu được hỏi *Trust project*, chọn **Trust**.
@@ -139,11 +144,13 @@ Không có SMTP thì máy chủ vẫn chạy bình thường, chỉ có nút “
    - Nếu báo sai JDK: **File → Settings → Build, Execution, Deployment → Build Tools → Gradle → Gradle JDK** → chọn **17**.
 
 ### 6.2. Tạo máy ảo Android
+
 1. **Tools → Device Manager → Create Virtual Device** (hoặc dấu **+**).
 2. Chọn **Pixel 8** → Next → chọn bản **API 35 hoặc 36** (bấm biểu tượng tải nếu chưa có) → Finish.
 3. Bấm ▶ để mở máy ảo.
 
 ### 6.3. Chạy app
+
 1. **Bước 4 phải đang chạy** (máy chủ ở cổng 8081).
 2. Trên thanh công cụ, chọn cấu hình **app** và máy ảo vừa tạo, rồi bấm **Run ▶** (Shift+F10).
 3. App mở ra màn hình đăng nhập MediPass.
@@ -158,6 +165,7 @@ File nằm ở `app\build\outputs\apk\debug\app-debug.apk`. Kéo thả file vào
 
 ### 6.4. Bật vân tay trên máy ảo (bắt buộc cho thao tác nhạy cảm)
 Tạo QR, đồng ý chia sẻ, thu hồi và admin duyệt bác sĩ đều yêu cầu **sinh trắc học mạnh**. Máy ảo chưa có vân tay nên cần bật vân tay giả:
+
 1. Trong máy ảo: **Settings → Security & privacy → Device unlock → Screen lock** → đặt **PIN**.
 2. Sau đó vào **Fingerprint Unlock → Add fingerprint**.
 3. Khi máy ảo bảo chạm cảm biến: bấm **⋯ (Extended controls)** ở thanh bên máy ảo → **Fingerprint** → **Touch sensor**. Lặp lại đến khi thêm xong.
@@ -166,6 +174,7 @@ Tạo QR, đồng ý chia sẻ, thu hồi và admin duyệt bác sĩ đều yêu
 > Bản vá thêm thông báo rõ ràng khi máy chưa có sinh trắc học. Trước đây nút chỉ “không làm gì”.
 
 ### 6.5. Chạy trên điện thoại thật (tùy chọn)
+
 1. Điện thoại và máy tính phải dùng **cùng mạng Wi-Fi**.
 2. Xem IP của máy tính: chạy `ipconfig` trong PowerShell, lấy dòng *IPv4 Address*, ví dụ `192.168.1.20`.
 3. Sửa `app/build.gradle.kts`, trong khối `debug`: `"http://192.168.1.20:8081/"`.
@@ -174,8 +183,11 @@ Tạo QR, đồng ý chia sẻ, thu hồi và admin duyệt bác sĩ đều yêu
 
 ### 6.6. Quét QR khi chỉ có máy ảo
 Cần 2 thiết bị: một máy đăng nhập bệnh nhân để hiện QR, một máy đăng nhập bác sĩ để quét. Có 3 cách:
+
 - 1 máy ảo + 1 điện thoại thật (dễ nhất).
+
 - 2 máy ảo: máy ảo bác sĩ dùng camera ảo (Extended controls → Camera) hoặc webcam (Device Manager → Edit → Advanced → Back camera: *Webcam0*), rồi đưa QR trên màn hình vào webcam.
+
 - Kiểm thử luồng QR qua API bằng script ở Bước 8.
 
 ---
@@ -192,6 +204,7 @@ Tài khoản demo (chỉ có ở profile local), mật khẩu chung **`demo1234`
 | Admin | `admin.medipass.demo@gmail.com` |
 
 Kịch bản đề xuất:
+
 1. **Bệnh nhân** → tab *Chia sẻ* → chọn *Dị ứng* + *Thuốc đang dùng*, 15 phút, bật *Cho phép ghi chú* → **Tạo mã QR** (xác thực vân tay).
 2. **Bác sĩ** (thiết bị thứ hai) → tab *Quét QR* → quét mã.
 3. **Bệnh nhân** thấy “Yêu cầu chia sẻ hồ sơ” kèm tên bác sĩ → **Đồng ý**.
