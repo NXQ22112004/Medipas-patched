@@ -24,12 +24,12 @@ Tài khoản chỉ được seed trong profile local:
 
 | Vai trò | Email | Mật khẩu |
 | --- | --- | --- |
-| Bệnh nhân | `minh.nguyen@medipass.example.com` | `demo1234` |
-| Bác sĩ đã duyệt | `tran.vanb@medipass.example.com` | `demo1234` |
-| Bác sĩ chờ duyệt | `nguyen.hai.an@medipass.example.com` | `demo1234` |
-| Admin | `admin@medipass.example.com` | `demo1234` |
+| Bệnh nhân | `minh.nguyen.medipass.demo@gmail.com` | `demo1234` |
+| Bác sĩ đã duyệt | `tran.vanb.medipass.demo@gmail.com` | `demo1234` |
+| Bác sĩ chờ duyệt | `nguyen.hai.an.medipass.demo@gmail.com` | `demo1234` |
+| Admin | `admin.medipass.demo@gmail.com` | `demo1234` |
 
-Các địa chỉ dùng miền ví dụ `example.com`, đúng định dạng email nhưng không phải hộp thư thật. Đăng nhập ở app bằng email và mật khẩu. Backend lấy vai trò từ tài khoản đã lưu; giao diện không cho tự chọn quyền. Bác sĩ chờ duyệt không thể đăng nhập cho đến khi admin duyệt.
+Các email này dùng làm định danh của tài khoản demo trong profile local. Đăng nhập ở app bằng email và mật khẩu. Backend lấy vai trò từ tài khoản đã lưu; giao diện không cho tự chọn quyền. Bác sĩ chờ duyệt không thể đăng nhập cho đến khi admin duyệt.
 
 ## Các luồng đã nối máy chủ
 

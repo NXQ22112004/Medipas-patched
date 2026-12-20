@@ -24,10 +24,10 @@ public class DemoSeed {
         AuditService audit
     ) {
         return arguments -> {
-            Account patient = account(accounts, passwords, "patient-demo", "minh.nguyen@medipass.example.com", "Minh Nguyễn", null, Role.PATIENT, false);
-            account(accounts, passwords, "doctor-demo", "tran.vanb@medipass.example.com", "BS. Trần Văn B", "Phòng khám B", Role.DOCTOR, true);
-            account(accounts, passwords, "doctor-pending", "nguyen.hai.an@medipass.example.com", "BS. Nguyễn Hải An", "Bệnh viện Thành phố", Role.DOCTOR, false);
-            account(accounts, passwords, "admin-demo", "admin@medipass.example.com", "Quản trị MediPass", null, Role.ADMIN, false);
+            Account patient = account(accounts, passwords, "patient-demo", "minh.nguyen.medipass.demo@gmail.com", "Minh Nguyễn", null, Role.PATIENT, false);
+            account(accounts, passwords, "doctor-demo", "tran.vanb.medipass.demo@gmail.com", "BS. Trần Văn B", "Phòng khám B", Role.DOCTOR, true);
+            account(accounts, passwords, "doctor-pending", "nguyen.hai.an.medipass.demo@gmail.com", "BS. Nguyễn Hải An", "Bệnh viện Thành phố", Role.DOCTOR, false);
+            account(accounts, passwords, "admin-demo", "admin.medipass.demo@gmail.com", "Quản trị MediPass", null, Role.ADMIN, false);
 
             if (records.count() == 0) {
                 record(records, patient.id, "Dị ứng", "Thông tin dị ứng", "Penicillin · phản ứng nhẹ");
