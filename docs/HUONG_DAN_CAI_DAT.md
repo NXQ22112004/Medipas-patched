@@ -47,7 +47,7 @@ Tài liệu này hướng dẫn **từng bước**, dành cho người chưa t�
    ```powershell
    mkdir C:\code
    cd C:\code
-   git clone https://github.com/NXQ22112004/Medipas-patched.git
+   git clone -b main https://github.com/NXQ22112004/Medipas-patched.git
    cd Medipas-patched
    ```
    Khi Git hỏi đăng nhập, chọn **Sign in with your browser**. Nếu dùng dòng lệnh thuần, mật khẩu là một **Personal Access Token** (GitHub → Settings → Developer settings → Personal access tokens), không phải mật khẩu GitHub.
