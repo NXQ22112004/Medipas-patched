@@ -25,7 +25,7 @@ public class DoctorNote {
     public String doctorId;
 
     @jakarta.persistence.Convert(converter = EncryptedTextConverter.class)
-    @Column(nullable = false, length = 6000)
+    @Column(nullable = false, columnDefinition = "TEXT")
     public String content;
 
     @Column(nullable = false, length = 16)

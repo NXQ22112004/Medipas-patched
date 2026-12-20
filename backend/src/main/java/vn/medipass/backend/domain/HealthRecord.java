@@ -22,19 +22,19 @@ public class HealthRecord {
     public String title;
 
     @jakarta.persistence.Convert(converter = EncryptedTextConverter.class)
-    @Column(nullable = false, length = 6000)
+    @Column(nullable = false, columnDefinition = "TEXT")
     public String content;
 
     @jakarta.persistence.Convert(converter = EncryptedTextConverter.class)
-    @Column(length = 1000)
+    @Column(columnDefinition = "TEXT")
     public String facility;
 
     @jakarta.persistence.Convert(converter = EncryptedTextConverter.class)
-    @Column(length = 500)
+    @Column(columnDefinition = "TEXT")
     public String clinician;
 
     @jakarta.persistence.Convert(converter = EncryptedTextConverter.class)
-    @Column(length = 3000)
+    @Column(columnDefinition = "TEXT")
     public String diagnosis;
 
     @Column
