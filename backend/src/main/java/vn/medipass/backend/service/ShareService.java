@@ -100,7 +100,7 @@ public class ShareService {
         );
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public ApiDtos.ClaimResponse claim(SessionUser doctor, ApiDtos.ClaimRequest request) {
         requireRole(doctor, Role.DOCTOR);
         Account account = accounts.findById(doctor.id()).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
@@ -187,7 +187,7 @@ public class ShareService {
         return view(grant);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public List<ApiDtos.HealthRecordView> sharedRecords(SessionUser doctor, String shareId) {
         requireRole(doctor, Role.DOCTOR);
         ShareGrant grant = shares.findById(shareId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
@@ -210,7 +210,7 @@ public class ShareService {
             .toList();
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public ApiDtos.NoteView createNote(SessionUser doctor, String shareId, ApiDtos.CreateNoteRequest request) {
         requireRole(doctor, Role.DOCTOR);
         ShareGrant grant = shares.findById(shareId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));

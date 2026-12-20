@@ -10,6 +10,9 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import vn.medipass.backend.api.ApiDtos;
@@ -22,25 +25,27 @@ public class AuditService {
     private final AuditRepository events;
     private final byte[] key;
 
-    public AuditService(AuditRepository events, @Value("${app.security.audit-secret}") String key) {
+    private static final Object CHAIN_LOCK = new Object();
+    private final TransactionTemplate newTx;
+
+    public AuditService(AuditRepository events, @Value("${app.security.audit-secret}") String key, PlatformTransactionManager txm) {
         this.events = events;
+        this.newTx = new TransactionTemplate(txm);
+        this.newTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.key = key.getBytes(StandardCharsets.UTF_8);
         if (this.key.length < 32) {
             throw new IllegalStateException("Audit HMAC key must be at least 32 bytes");
         }
     }
 
-    @Transactional
     public AuditEvent record(String actorId, String patientId, String action, String detail) {
         return record(actorId, patientId, action, detail, null, requestDeviceId(), requestDeviceInfo());
     }
 
-    @Transactional
     public AuditEvent record(String actorId, String patientId, String action, String detail, String resourceId) {
         return record(actorId, patientId, action, detail, resourceId, requestDeviceId(), requestDeviceInfo());
     }
 
-    @Transactional
     public AuditEvent record(
         String actorId,
         String patientId,
@@ -52,8 +57,7 @@ public class AuditService {
         return record(actorId, patientId, action, detail, resourceId, deviceId, requestDeviceInfo());
     }
 
-    @Transactional
-    public synchronized AuditEvent record(
+    public AuditEvent record(
         String actorId,
         String patientId,
         String action,
@@ -62,6 +66,8 @@ public class AuditService {
         String deviceId,
         String deviceInfo
     ) {
+        synchronized (CHAIN_LOCK) {
+            return newTx.execute(status -> {
         AuditEvent previous = events.findTopByOrderByIdDesc().orElse(null);
         AuditEvent entry = new AuditEvent();
         entry.actorId = safe(actorId);
@@ -76,6 +82,8 @@ public class AuditService {
         entry.previousHash = previous == null ? GENESIS : previous.hash;
         entry.hash = hash(canonicalV3(entry, entry.previousHash));
         return events.save(entry);
+            });
+        }
     }
 
     @Transactional(readOnly = true)

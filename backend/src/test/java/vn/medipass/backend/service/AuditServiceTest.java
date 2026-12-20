@@ -39,7 +39,11 @@ class AuditServiceTest {
         });
         when(repository.findAllByOrderByIdAsc()).thenAnswer(invocation -> List.copyOf(stored));
 
-        AuditService service = new AuditService(repository, KEY);
+        AuditService service = new AuditService(repository, KEY, new org.springframework.transaction.PlatformTransactionManager() {
+            public org.springframework.transaction.TransactionStatus getTransaction(org.springframework.transaction.TransactionDefinition d) { return new org.springframework.transaction.support.SimpleTransactionStatus(); }
+            public void commit(org.springframework.transaction.TransactionStatus s) {}
+            public void rollback(org.springframework.transaction.TransactionStatus s) {}
+        });
         assertTrue(service.verify().valid());
 
         AuditEvent read = service.record(
