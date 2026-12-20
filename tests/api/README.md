@@ -1,0 +1,20 @@
+# Kiểm thử API MediPass
+
+Hai script Python gọi thẳng REST API, đóng vai bệnh nhân, bác sĩ, admin và kẻ tấn công.
+
+| Script | Số ca | Nội dung |
+| --- | --- | --- |
+| `flows.py` | 73 | Toàn bộ luồng: đăng nhập, đăng ký OTP, duyệt bác sĩ, hồ sơ, chia sẻ QR, ghi chú, nhật ký, refresh token, đăng xuất |
+| `edge.py` | 19–20 | Tấn công và trường hợp biên: tiếng Việt dài, quét QR đồng thời, chuỗi nhật ký khi ghi đồng thời, dò email, khóa tài khoản, OTP brute-force, tài khoản bị vô hiệu, endpoint ẩn, giới hạn tần suất |
+
+Cách chạy: xem **Bước 8** trong [docs/HUONG_DAN_CAI_DAT.md](../../docs/HUONG_DAN_CAI_DAT.md).
+
+Biến môi trường:
+
+- `MEDIPASS_API`: địa chỉ máy chủ (mặc định `http://localhost:8081`).
+- `MEDIPASS_MAILBOX`: thư mục hộp thư `aiosmtpd` để đọc mã OTP (mặc định `/tmp/mail/box`).
+- `RATE_LIMIT_EXPECTED`: đặt bằng giới hạn đang cấu hình (ví dụ `30`) để `edge.py` thử thêm ca giới hạn tần suất.
+
+Chỉ chạy trên máy chủ **local với dữ liệu sạch** (xóa `backend/data` trước). Script cố ý nhập sai mật khẩu và khóa tài khoản thử nghiệm.
+
+Kết quả mong đợi trên bản đã vá: `flows.py` 73/73, `edge.py` 18/19. Ca `EDGE-DEVICE-SPOOF` là giới hạn đã biết: thông tin thiết bị trong nhật ký do app tự khai.

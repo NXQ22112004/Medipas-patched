@@ -2,15 +2,22 @@
 
 MediPass là ứng dụng Android Compose và REST API Spring Boot cho sổ sức khỏe cá nhân, chia sẻ QR có giới hạn, duyệt bác sĩ và nhật ký truy cập.
 
+> **Đây là bản đã vá sau kiểm thử.** Nhánh `main` chứa bản vá; nhánh `ban-goc` giữ nguyên mã gốc để so sánh.
+>
+> - Hướng dẫn cài đặt từng bước: [docs/HUONG_DAN_CAI_DAT.md](docs/HUONG_DAN_CAI_DAT.md)
+> - Danh sách thay đổi: [docs/THAY_DOI_BAN_VA.md](docs/THAY_DOI_BAN_VA.md)
+> - Báo cáo kiểm thử (Word): [docs/MediPass_Bao_cao_kiem_thu.docx](docs/MediPass_Bao_cao_kiem_thu.docx)
+> - Kiểm thử API tự động: [tests/api](tests/api)
+
 ## Chạy bản local
 
 Khởi động backend trong terminal:
 
 ```powershell
-.\gradlew.bat :backend:bootRun --args="--server.port=8081 --spring.mail.host=localhost --spring.mail.port=1025 --management.health.mail.enabled=false"
+.\gradlew.bat :backend:bootRun
 ```
 
-Lệnh local này dùng cổng 8081 để tránh dịch vụ khác đang chiếm cổng 8080. Backend dùng profile `local`, H2 lưu bền ở `backend/data/medipass` và tạo/cập nhật tài khoản mẫu khi khởi động. SMTP localhost:1025 chỉ giúp backend khởi động; để gửi email OTP, cấu hình SMTP thật qua `MEDIPASS_SMTP_HOST`, `MEDIPASS_SMTP_PORT`, `MEDIPASS_SMTP_USERNAME`, `MEDIPASS_SMTP_PASSWORD` và `MEDIPASS_SMTP_FROM`.
+`bootRun` tự bật profile `local` ở cổng 8081 (khớp với bản debug Android). Backend dùng H2 lưu bền ở `backend/data/medipass` và tạo/cập nhật tài khoản mẫu khi khởi động. Không cần SMTP để khởi động; muốn gửi email OTP thì đặt `MEDIPASS_SMTP_HOST`, `MEDIPASS_SMTP_PORT`, `MEDIPASS_SMTP_USERNAME`, `MEDIPASS_SMTP_PASSWORD`, `MEDIPASS_SMTP_FROM` (với hộp thư giả như Mailpit, thêm `MEDIPASS_SMTP_AUTH=false` và `MEDIPASS_SMTP_STARTTLS=false`). Máy chủ không có profile mặc định: chạy jar mà không chọn profile sẽ dừng ngay, để tránh dùng nhầm khóa demo. Nếu đã chạy bản cũ, xóa `backend/data` một lần vì cột dữ liệu mã hóa đã được mở rộng.
 
 Build Android:
 
@@ -50,7 +57,7 @@ Không dùng profile `local` cho môi trường thật. Profile `prod` yêu cầ
 - `MEDIPASS_JWT_SECRET`, `MEDIPASS_AUDIT_SECRET`, `MEDIPASS_RECORD_KEY`
 - `MEDIPASS_SMTP_HOST`, `MEDIPASS_SMTP_USERNAME`, `MEDIPASS_SMTP_PASSWORD`, `MEDIPASS_SMTP_FROM`
 
-Các khóa phải được quản lý bên ngoài mã nguồn và đủ dài; cấu hình database phải dùng TLS. Profile `prod` đặt Hibernate ở chế độ `validate` và chạy Flyway. Các migration V1–V4 nằm tại `backend/src/main/resources/db/migration`; Flyway cần chạy đầy đủ từ V1 đến V4. Tài khoản mẫu chỉ được seed trong profile local. Cấu hình Android release bằng Gradle properties `medipassApiBaseUrl` và `medipassCertificatePins`; release yêu cầu HTTPS và ít nhất hai pin `sha256/...` (pin chính và dự phòng), nếu thiếu Gradle sẽ từ chối build.
+Các khóa phải được quản lý bên ngoài mã nguồn và đủ dài; cấu hình database phải dùng TLS. Profile `prod` đặt Hibernate ở chế độ `validate` và chạy Flyway. Các migration V1–V5 nằm tại `backend/src/main/resources/db/migration`; Flyway cần chạy đầy đủ từ V1 đến V5 (V5 mở rộng các cột mã hóa để lưu được tiếng Việt dài). Máy chủ prod từ chối khởi động nếu ba khóa ngắn hơn 32 byte, trùng nhau hoặc còn giá trị demo. Tài khoản mẫu chỉ được seed trong profile local. Cấu hình Android release bằng Gradle properties `medipassApiBaseUrl` và `medipassCertificatePins`; release yêu cầu HTTPS và ít nhất hai pin `sha256/...` (pin chính và dự phòng), nếu thiếu Gradle sẽ từ chối build.
 
 ## Giới hạn hiện tại
 
