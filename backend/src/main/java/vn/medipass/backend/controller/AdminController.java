@@ -22,11 +22,14 @@ public class AdminController {
     private final AccountRepository accounts;
     private final RequestUser requestUser;
     private final AuditService audit;
+    private final vn.medipass.backend.service.RefreshTokenService refreshTokens;
 
-    public AdminController(AccountRepository accounts, RequestUser requestUser, AuditService audit) {
+    public AdminController(AccountRepository accounts, RequestUser requestUser, AuditService audit,
+                           vn.medipass.backend.service.RefreshTokenService refreshTokens) {
         this.accounts = accounts;
         this.requestUser = requestUser;
         this.audit = audit;
+        this.refreshTokens = refreshTokens;
     }
 
     @GetMapping("/doctors/pending")
@@ -48,7 +51,9 @@ public class AdminController {
         boolean approved = Boolean.TRUE.equals(decision.approved());
         doctor.doctorApproved = approved;
         doctor.enabled = approved;
+        if (!approved) doctor.tokenVersion++;
         accounts.save(doctor);
+        if (!approved) refreshTokens.revokeAll(doctor.id);
         var admin = requestUser.current();
         audit.record(admin.id(), doctor.id, approved ? "DOCTOR_APPROVED" : "DOCTOR_REJECTED", approved ? "Admin duyệt tài khoản bác sĩ" : "Admin từ chối tài khoản bác sĩ");
         return view(doctor);

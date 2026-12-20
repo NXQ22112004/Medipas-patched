@@ -69,7 +69,7 @@ public class RefreshTokenService {
             invalidateAccountSessions(account, stored.deviceId, "Đã phát hiện dùng lại refresh token đã xoay");
             throw unauthorized();
         }
-        if (stored.revokedAtEpochMs != null || stored.expiresAtEpochMs <= now
+        if (!account.enabled || stored.revokedAtEpochMs != null || stored.expiresAtEpochMs <= now
             || stored.tokenVersion != account.tokenVersion) {
             stored.revokedAtEpochMs = stored.revokedAtEpochMs == null ? now : stored.revokedAtEpochMs;
             tokens.save(stored);

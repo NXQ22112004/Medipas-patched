@@ -13,6 +13,7 @@ import vn.medipass.backend.security.SessionUser;
 @Service
 public class AuthService {
     private static final int MAX_FAILURES = 5;
+    private static final String DUMMY_HASH = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder(12).encode("medipass-dummy-password");
     private static final long LOCK_MILLIS = 15 * 60_000L;
 
     private final AccountRepository accounts;
@@ -37,12 +38,15 @@ public class AuthService {
         long now = System.currentTimeMillis();
         Account account = accounts.findByEmailIgnoreCase(request.email().trim()).orElse(null);
         if (account == null) {
+            passwords.matches(request.password(), DUMMY_HASH);
             audit.record("system", "system", "LOGIN_FAILED", "Không xác thực được tài khoản");
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Email hoặc mật khẩu không đúng");
         }
         if (account.lockedUntilEpochMs != null && account.lockedUntilEpochMs > now) {
             audit.record("system", account.id, "ACCOUNT_LOCKED", "Tài khoản đang bị khóa tạm thời");
-            throw new ResponseStatusException(HttpStatus.LOCKED, "Tài khoản tạm khóa, thử lại sau");
+            passwords.matches(request.password(), DUMMY_HASH);
+            // Same answer as a wrong password so a lock does not reveal that the account exists.
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Email hoặc mật khẩu không đúng");
         }
         if (!account.enabled || !passwords.matches(request.password(), account.passwordHash)) {
             account.failedLoginAttempts++;
