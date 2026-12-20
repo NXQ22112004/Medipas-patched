@@ -93,6 +93,8 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   var doctorNoteStatus by mutableStateOf<String?>(null)
     private set
   private var pendingNoteId by mutableStateOf<String?>(null)
+  var pendingNoteDoctor by mutableStateOf("")
+    private set
   var doctorApproved by mutableStateOf(false)
     private set
   var integrityResult by mutableStateOf<Boolean?>(null)
@@ -112,6 +114,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   var securityAlerts by mutableStateOf<List<SecurityAlertDto>>(emptyList())
     private set
   private var lastSyncAt = 0L
+  private var forceDoctorRecords = false
   private var syncRunning = false
 
   init {
@@ -130,31 +133,37 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         toast = "Đã đăng nhập · vai trò do máy chủ xác định"
       } catch (error: Exception) {
         tokenStore.clear()
-        toast = errorMessage(error, "Không thể đăng nhập vào MediPass API")
+        toast = if ((error as? HttpException)?.code() == 401) "Email hoặc mật khẩu không đúng"
+          else errorMessage(error, "Không thể đăng nhập vào MediPass API")
       } finally {
         loading = false
       }
     }
   }
 
-  fun sendRegistrationOtp(email: String) {
+  fun sendRegistrationOtp(email: String, onResult: (Boolean) -> Unit = {}) {
     scope.launch {
       try {
-        api.sendRegistrationOtp(SendOtpBody(email.trim()))
+        val response = api.sendRegistrationOtp(SendOtpBody(email.trim()))
+        if (!response.isSuccessful) throw HttpException(response)
         toast = "Mã OTP đã được gửi nếu email hợp lệ"
+        onResult(true)
       } catch (error: Exception) {
         toast = errorMessage(error, "Không gửi được OTP · kiểm tra cấu hình SMTP")
+        onResult(false)
       }
     }
   }
 
-  fun registerAccount(email: String, code: String, displayName: String, password: String, role: String, organization: String?) {
+  fun registerAccount(email: String, code: String, displayName: String, password: String, role: String, organization: String?, onResult: (Boolean) -> Unit = {}) {
     scope.launch {
       try {
         api.register(RegisterBody(email.trim(), code.trim(), displayName.trim(), password, role, organization?.trim()?.ifBlank { null }))
-        toast = "Đăng ký thành công · hãy đăng nhập"
+        toast = if (role == "DOCTOR") "Đăng ký thành công · chờ admin duyệt trước khi đăng nhập" else "Đăng ký thành công · hãy đăng nhập"
+        onResult(true)
       } catch (error: Exception) {
         toast = errorMessage(error, "Không đăng ký được tài khoản")
+        onResult(false)
       }
     }
   }
@@ -370,6 +379,11 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     }
   }
 
+  fun refreshDoctorRecords() {
+    forceDoctorRecords = true
+    scope.launch { loadRemoteData(quiet = false) }
+  }
+
   fun resolveToast() { toast = null }
   fun notify(message: String) { toast = message }
 
@@ -405,6 +419,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
           val note = api.pendingNotes().firstOrNull()
           pendingNote = note?.content
           pendingNoteId = note?.id
+          pendingNoteDoctor = note?.doctorName.orEmpty()
           patientRecords = api.patientRecords().map { it.toPatientRecord() }
           if (authRole != "ADMIN") {
           auditEntries = api.myAudit().map { it.toAuditEntry() }
@@ -417,7 +432,11 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
             share = active.toSession(previous?.takeIf { it.id == active.id }?.token)
             activeDoctor = userName
             accessRequest = false
-            doctorRecords = api.sharedRecords(active.id).map { it.toPatientRecord() }
+            // Each read is audited per record on the server, so do not re-read on every 15 s poll.
+            if (previous?.id != active.id || doctorRecords.isEmpty() || forceDoctorRecords) {
+              doctorRecords = api.sharedRecords(active.id).map { it.toPatientRecord() }
+              forceDoctorRecords = false
+            }
           } else {
             doctorRecords = emptyList()
             val pending = previous?.takeIf { it.status == ShareStatus.WAITING_FOR_PATIENT }
@@ -444,7 +463,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
       }
       if (!quiet) lastSyncAt = System.currentTimeMillis()
     } catch (error: Exception) {
-      if (!quiet) toast = errorMessage(error, "Không tải được dữ liệu máy chủ")
+      if (!quiet || (error as? HttpException)?.code() == 401) toast = errorMessage(error, "Không tải được dữ liệu máy chủ")
     } finally {
       syncRunning = false
     }
@@ -456,13 +475,26 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     }
   }
 
+  private fun serverMessage(http: HttpException?): String? = runCatching {
+    val raw = http?.response()?.errorBody()?.string().orEmpty()
+    org.json.JSONObject(raw).optString("message").takeIf { it.isNotBlank() }
+  }.getOrNull()
+
   private fun errorMessage(error: Exception, fallback: String): String {
     val http = error as? HttpException
+    if (http?.code() == 401 && authenticated) {
+      // Refresh already failed in ApiProvider; the server session is gone, so return to the login screen.
+      signOut()
+    }
+    if (http != null && http.code() != 401) serverMessage(http)?.let { return it }
     return when (http?.code()) {
       401 -> "Phiên đăng nhập hết hạn · hãy đăng nhập lại"
       403 -> "Máy chủ từ chối thao tác theo quyền tài khoản"
       404 -> "Không tìm thấy dữ liệu trên máy chủ"
+      409 -> "Dữ liệu đã thay đổi hoặc đã được xử lý"
       410 -> "Mã QR đã dùng hoặc hết hạn"
+      429 -> "Thao tác quá nhanh · vui lòng chờ rồi thử lại"
+      503 -> "Máy chủ tạm thời không gửi được email"
       423 -> "Tài khoản tạm khóa sau nhiều lần đăng nhập sai"
       else -> if (error is IllegalStateException) error.message ?: fallback else fallback + " (" + (http?.code() ?: "mạng") + ")"
     }

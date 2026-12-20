@@ -389,13 +389,12 @@ private fun LoginScreen(state: DemoAppState, modifier: Modifier = Modifier) {
           }
           if (role == "DOCTOR") OutlinedTextField(value = organization, onValueChange = { organization = it }, label = { Text("Cơ sở công tác") }, singleLine = true)
           if (otpRequested) OutlinedTextField(value = otp, onValueChange = { otp = it.filter(Char::isDigit).take(6) }, label = { Text("Mã OTP email") }, singleLine = true)
-          TextButton(onClick = { state.sendRegistrationOtp(email); otpRequested = true }, enabled = email.contains("@")) { Text("Gửi mã OTP") }
+          TextButton(onClick = { state.sendRegistrationOtp(email) { ok -> if (ok) otpRequested = true } }, enabled = email.contains("@")) { Text(if (otpRequested) "Gửi lại mã OTP" else "Gửi mã OTP") }
         }
       },
       confirmButton = {
         TextButton(onClick = {
-          state.registerAccount(email, otp, displayName, password, role, organization)
-          registering = false
+          state.registerAccount(email, otp, displayName, password, role, organization) { ok -> if (ok) registering = false }
         }, enabled = otp.length == 6 && displayName.isNotBlank() && password.length >= 10) { Text("Đăng ký") }
       },
       dismissButton = { TextButton(onClick = { registering = false }) { Text("Hủy") } }
@@ -679,7 +678,7 @@ private fun PendingNoteCard(note: String, state: DemoAppState) {
   SoftCard(color = softAmber) {
     Text("GHI CHÚ CHỜ BẠN DUYỆT", color = amber, fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
     Text(note, color = ink, fontSize = 13.sp, lineHeight = 19.sp)
-    Text("BS. Trần Văn B · Chỉ lưu sau khi bạn đồng ý", color = mutedInk, fontSize = 11.sp)
+    Text(state.pendingNoteDoctor.ifBlank { "Bác sĩ" } + " · Chỉ lưu sau khi bạn đồng ý", color = mutedInk, fontSize = 11.sp)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       OutlinedButton(onClick = { state.approveNote(false) }, modifier = Modifier.weight(1f)) { Text("Từ chối", color = red) }
       Button(onClick = { state.approveNote(true) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = teal)) { Text("Duyệt") }
@@ -1098,6 +1097,7 @@ private fun DoctorRecordScreen(state: DemoAppState, clock: Long) {
         Text("PHIÊN " + session.id.take(8).uppercase(), color = mutedInk, fontSize = 9.sp, letterSpacing = 1.sp)
         Text("Quyền còn " + timeLeft(session.expiresAt), color = ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
       }
+      TextButton(onClick = { state.refreshDoctorRecords() }) { Text("Tải lại hồ sơ") }
       if (state.doctorRecords.isEmpty()) {
         SoftCard { Text("Không có hồ sơ thuộc phạm vi đã cấp quyền.", color = mutedInk, fontSize = 12.sp) }
       }

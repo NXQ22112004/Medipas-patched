@@ -6,6 +6,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.view.MotionEvent
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
@@ -88,6 +89,13 @@ class MainActivity : FragmentActivity() {
             runCatching {
               result.cryptoObject?.cipher?.doFinal("MediPass step-up".toByteArray())
             }.onSuccess { onAuthenticated() }
+              .onFailure { notifyStepUpUnavailable("Xác thực không hợp lệ, vui lòng thử lại.") }
+          }
+
+          override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON && errorCode != BiometricPrompt.ERROR_USER_CANCELED) {
+              notifyStepUpUnavailable("Không xác thực được: $errString")
+            }
           }
         }
       )
@@ -97,8 +105,14 @@ class MainActivity : FragmentActivity() {
         .setNegativeButtonText("Hủy")
         .build()
       prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+    } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
+      // A new fingerprint/face was enrolled: drop the old key so the next attempt creates a fresh one.
+      runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(STEP_UP_KEY_ALIAS) }
+      notifyStepUpUnavailable("Sinh trắc học trên máy vừa thay đổi. Hãy bấm lại để xác thực.")
     } catch (_: Exception) {
-      // Sensitive actions remain blocked when strong biometric authentication is unavailable.
+      // Sensitive actions remain blocked when strong biometric authentication is unavailable,
+      // but the user must be told instead of the button silently doing nothing.
+      notifyStepUpUnavailable("Thiết bị chưa bật sinh trắc học mạnh (vân tay/khuôn mặt). Hãy cài đặt trong Cài đặt hệ thống.")
     }
   }
 
@@ -130,7 +144,7 @@ class MainActivity : FragmentActivity() {
 
   private fun getOrCreateStepUpKey(): SecretKey {
     val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    val alias = "medipass_step_up_key"
+    val alias = STEP_UP_KEY_ALIAS
     (keyStore.getKey(alias, null) as? SecretKey)?.let { return it }
     val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
     val spec = KeyGenParameterSpec.Builder(
@@ -152,5 +166,13 @@ class MainActivity : FragmentActivity() {
       .build()
     generator.init(spec)
     return generator.generateKey()
+  }
+
+  private fun notifyStepUpUnavailable(message: String) {
+    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+  }
+
+  private companion object {
+    const val STEP_UP_KEY_ALIAS = "medipass_step_up_key"
   }
 }
