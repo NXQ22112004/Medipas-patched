@@ -27,6 +27,16 @@ public class JwtService {
     private final byte[] secret;
 
     public JwtService(@Value("${app.security.jwt-secret}") String secret) {
+        if (secret == null || secret.isBlank()) {
+            // Local demo without MEDIPASS_JWT_SECRET: use a random per-start key instead of a public one.
+            // Users simply log in again after a restart.
+            byte[] random = new byte[32];
+            new java.security.SecureRandom().nextBytes(random);
+            this.secret = random;
+            org.slf4j.LoggerFactory.getLogger(JwtService.class)
+                .warn("MEDIPASS_JWT_SECRET is not set: using a random JWT key for this run");
+            return;
+        }
         this.secret = secret.getBytes(StandardCharsets.UTF_8);
         if (this.secret.length < 32) {
             throw new IllegalStateException("JWT secret must be at least 32 bytes");

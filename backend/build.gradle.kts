@@ -30,3 +30,9 @@ dependencies {
 tasks.test {
   useJUnitPlatform()
 }
+
+// `gradlew :backend:bootRun` starts the local demo profile unless SPRING_PROFILES_ACTIVE says otherwise.
+tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
+  systemProperty("spring.profiles.active", System.getenv("SPRING_PROFILES_ACTIVE") ?: "local")
+  workingDir = projectDir
+}

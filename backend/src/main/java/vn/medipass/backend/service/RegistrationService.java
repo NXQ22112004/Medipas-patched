@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,13 +27,13 @@ public class RegistrationService {
     private final EmailOtpChallengeRepository challenges;
     private final AccountRepository accounts;
     private final PasswordEncoder passwords;
-    private final JavaMailSender mail;
+    private final ObjectProvider<JavaMailSender> mail;
     private final AuditService audit;
     private final SecureRandom random = new SecureRandom();
     private final String from;
 
     public RegistrationService(EmailOtpChallengeRepository challenges, AccountRepository accounts,
-                               PasswordEncoder passwords, JavaMailSender mail, AuditService audit,
+                               PasswordEncoder passwords, ObjectProvider<JavaMailSender> mail, AuditService audit,
                                @Value("${app.mail.from:noreply@localhost}") String from) {
         this.challenges = challenges;
         this.accounts = accounts;
@@ -46,7 +47,10 @@ public class RegistrationService {
     public void sendOtp(ApiDtos.SendOtpRequest request) {
         String email = normalize(request.email());
         if (accounts.findByEmailIgnoreCase(email).isPresent()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Email đã được sử dụng");
+            // Do not reveal that the address is registered: answer like a normal request and tell the owner by e-mail.
+            sendQuietly(email, "Thông báo MediPass",
+                "Có người vừa yêu cầu tạo tài khoản MediPass bằng email này, nhưng email đã có tài khoản. Nếu không phải bạn, hãy bỏ qua thư này.");
+            return;
         }
         long now = System.currentTimeMillis();
         EmailOtpChallenge challenge = challenges.findById(email).orElseGet(EmailOtpChallenge::new);
@@ -66,7 +70,9 @@ public class RegistrationService {
         message.setSubject("Mã xác minh MediPass");
         message.setText("Mã xác minh của bạn là " + code + ". Mã hết hạn sau 10 phút.");
         try {
-            mail.send(message);
+            JavaMailSender sender = mail.getIfAvailable();
+            if (sender == null) throw new IllegalStateException("SMTP chưa cấu hình");
+            sender.send(message);
         } catch (RuntimeException exception) {
             challenges.delete(challenge);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Không gửi được email xác minh");
@@ -111,6 +117,21 @@ public class RegistrationService {
         challenges.delete(challenge);
         audit.record(account.id, account.id, "ACCOUNT_REGISTERED", "Tạo tài khoản sau khi xác minh email");
         return AuthService.view(account);
+    }
+
+    private void sendQuietly(String to, String subject, String text) {
+        JavaMailSender sender = mail.getIfAvailable();
+        if (sender == null) return;
+        try {
+            SimpleMailMessage message = new SimpleMailMessage();
+            message.setFrom(from);
+            message.setTo(to);
+            message.setSubject(subject);
+            message.setText(text);
+            sender.send(message);
+        } catch (RuntimeException ignored) {
+            // Best effort notice only.
+        }
     }
 
     private static String normalize(String email) {
