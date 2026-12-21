@@ -43,13 +43,15 @@ Tài liệu này hướng dẫn **từng bước**, dành cho người chưa t�
    ```
    Thấy dòng `git version 2.x` là được.
 3. Kho `NXQ22112004/Medipas-patched` là **kho riêng tư**. Chủ kho cần vào GitHub → kho → **Settings → Collaborators → Add people** để mời từng thành viên. Thành viên mở email và bấm chấp nhận lời mời.
-4. Tải mã về máy (chọn thư mục không có dấu tiếng Việt và khoảng trắng, ví dụ `C:\code`):
+4. Tải mã về máy (chọn thư mục không có dấu tiếng Việt và khoảng trắng, ví dụ `E:\code`):
    ```powershell
-   mkdir C:\code
-   cd C:\code
+   mkdir E:\code
+   cd E:\code
    git clone -b main https://github.com/NXQ22112004/Medipas-patched.git
    cd Medipas-patched
    ```
+   > Toàn bộ hướng dẫn dùng ổ **E:** (thư mục `E:\code`). Nếu máy không có ổ E, thay `E:` bằng ổ bạn muốn ở mọi lệnh.
+
    Khi Git hỏi đăng nhập, chọn **Sign in with your browser**. Nếu dùng dòng lệnh thuần, mật khẩu là một **Personal Access Token** (GitHub → Settings → Developer settings → Personal access tokens), không phải mật khẩu GitHub.
 
 > Nhánh `main` là **bản đã vá**. Nhánh `ban-goc` là bản gốc để so sánh: `git checkout ban-goc`, quay lại bằng `git checkout main`.
@@ -143,6 +145,17 @@ Không có SMTP thì máy chủ vẫn chạy bình thường, chỉ có nút “
    - Nếu báo thiếu SDK 36: **Tools → SDK Manager** → tick **Android 16 (API 36)** → Apply.
    - Nếu báo sai JDK: **File → Settings → Build, Execution, Deployment → Build Tools → Gradle → Gradle JDK** → chọn **17**.
 
+### 6.1b. (Tùy chọn) Để SDK, máy ảo và thư viện Gradle trên ổ E
+Các thành phần này nặng hàng chục GB và mặc định nằm ở ổ C. Muốn chuyển sang ổ E:
+
+1. Android Studio → **File → Settings → Languages & Frameworks → Android SDK** → *Android SDK Location*: chọn `E:\Android\Sdk` → Apply (Android Studio tự tải/chuyển SDK).
+2. Đặt biến môi trường cho người dùng (chạy 1 lần trong PowerShell, rồi **khởi động lại Android Studio và PowerShell**):
+   ```powershell
+   [Environment]::SetEnvironmentVariable("ANDROID_AVD_HOME", "E:\Android\avd", "User")
+   [Environment]::SetEnvironmentVariable("GRADLE_USER_HOME", "E:\gradle", "User")
+   ```
+   `ANDROID_AVD_HOME` là nơi lưu máy ảo; `GRADLE_USER_HOME` là nơi Gradle lưu thư viện tải về.
+
 ### 6.2. Tạo máy ảo Android
 
 1. **Tools → Device Manager → Create Virtual Device** (hoặc dấu **+**).
@@ -234,12 +247,12 @@ Script đóng vai bệnh nhân, bác sĩ, admin và kẻ tấn công, gọi th�
    ```
 3. **Cửa sổ 1** – chạy hộp thư giả để script đọc được mã OTP:
    ```powershell
-   mkdir C:\code\mailbox
-   python -m aiosmtpd -n -l localhost:2525 -c aiosmtpd.handlers.Mailbox C:\code\mailbox
+   mkdir E:\code\mailbox
+   python -m aiosmtpd -n -l localhost:2525 -c aiosmtpd.handlers.Mailbox E:\code\mailbox
    ```
 4. **Cửa sổ 2** – chạy máy chủ với dữ liệu sạch. Nâng giới hạn tần suất lên vì script đăng nhập rất nhiều lần:
    ```powershell
-   cd C:\code\Medipas-patched
+   cd E:\code\Medipas-patched
    Remove-Item -Recurse -Force backend\data -ErrorAction SilentlyContinue
    $env:MEDIPASS_SMTP_HOST="localhost"; $env:MEDIPASS_SMTP_PORT="2525"
    $env:MEDIPASS_SMTP_AUTH="false"; $env:MEDIPASS_SMTP_STARTTLS="false"
@@ -248,8 +261,8 @@ Script đóng vai bệnh nhân, bác sĩ, admin và kẻ tấn công, gọi th�
    ```
 5. **Cửa sổ 3** – chạy script (chờ máy chủ báo *Started*):
    ```powershell
-   cd C:\code\Medipas-patched\tests\api
-   $env:MEDIPASS_MAILBOX="C:\code\mailbox"
+   cd E:\code\Medipas-patched\tests\api
+   $env:MEDIPASS_MAILBOX="E:\code\mailbox"
    python flows.py
    python edge.py
    ```
@@ -299,7 +312,7 @@ Dùng bảng này để nhóm tự xác nhận từng lỗi đã được sửa.
 | `Port 8081 was already in use` | Có chương trình khác dùng cổng | Tắt chương trình đó, hoặc chạy `.\gradlew.bat :backend:bootRun --args="--server.port=8082"` và đổi `API_BASE_URL` trong app |
 | `Could not resolve placeholder 'app.security.jwt-secret'` | Chạy jar/IDE mà không chọn profile | Thêm `--spring.profiles.active=local` hoặc dùng `gradlew :backend:bootRun` |
 | App báo “Không tải được dữ liệu máy chủ (mạng)” | Máy chủ chưa chạy, sai cổng, điện thoại thật dùng `10.0.2.2` | Kiểm tra <http://localhost:8081/actuator/health>; với điện thoại thật làm Bước 6.5 |
-| Gradle Sync lỗi `SDK location not found` | Android Studio chưa biết SDK | Mở **SDK Manager** một lần, hoặc tạo `local.properties` với `sdk.dir=C\:\\Users\\<tên>\\AppData\\Local\\Android\\Sdk` |
+| Gradle Sync lỗi `SDK location not found` | Android Studio chưa biết SDK | Mở **SDK Manager** một lần, hoặc tạo `local.properties` với `sdk.dir=E\:\\Android\\Sdk` (nếu cài SDK ở ổ E; mặc định là `C\:\\Users\\<tên>\\AppData\\Local\\Android\\Sdk`) |
 | Máy ảo rất chậm / không mở | Chưa bật ảo hóa | Bật VT-x/AMD-V trong BIOS; trên Windows bật *Windows Hypervisor Platform* |
 | Lỗi 500 khi lưu hồ sơ dài | Còn CSDL tạo từ bản gốc | Tắt máy chủ, xóa `backend\data`, chạy lại |
 | Đăng nhập trả **429** | Vượt giới hạn tần suất | Chờ 1 phút, hoặc đặt `MEDIPASS_AUTH_RATE_LIMIT` lớn hơn khi kiểm thử |
