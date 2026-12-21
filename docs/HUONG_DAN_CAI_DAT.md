@@ -309,6 +309,7 @@ Dùng bảng này để nhóm tự xác nhận từng lỗi đã được sửa.
 | Hiện tượng | Nguyên nhân | Cách xử lý |
 | --- | --- | --- |
 | `'java' is not recognized` | Chưa cài JDK hoặc chưa mở lại PowerShell | Làm lại Bước 3, đóng/mở lại PowerShell |
+| `JAVA_HOME is set to an invalid directory` | JAVA_HOME trỏ tới thư mục không chứa `bin\java.exe` (thường do JDK giải nén lồng thêm 1 thư mục con) | Tìm `java.exe`, đặt JAVA_HOME = thư mục ngay trước `\bin`, rồi `$env:JAVA_HOME = "..."` cho cửa sổ hiện tại |
 | `Port 8081 was already in use` | Có chương trình khác dùng cổng | Tắt chương trình đó, hoặc chạy `.\gradlew.bat :backend:bootRun --args="--server.port=8082"` và đổi `API_BASE_URL` trong app |
 | `Could not resolve placeholder 'app.security.jwt-secret'` | Chạy jar/IDE mà không chọn profile | Thêm `--spring.profiles.active=local` hoặc dùng `gradlew :backend:bootRun` |
 | App báo “Không tải được dữ liệu máy chủ (mạng)” | Máy chủ chưa chạy, sai cổng, điện thoại thật dùng `10.0.2.2` | Kiểm tra <http://localhost:8081/actuator/health>; với điện thoại thật làm Bước 6.5 |
