@@ -39,6 +39,7 @@ public class ShareService {
     private final HealthRecordRepository records;
     private final DoctorNoteRepository notes;
     private final AuditService audit;
+    private final ClaimAttemptGuard claimGuard;
     private final SecureRandom random = new SecureRandom();
 
     public ShareService(
@@ -46,13 +47,15 @@ public class ShareService {
         AccountRepository accounts,
         HealthRecordRepository records,
         DoctorNoteRepository notes,
-        AuditService audit
+        AuditService audit,
+        ClaimAttemptGuard claimGuard
     ) {
         this.shares = shares;
         this.accounts = accounts;
         this.records = records;
         this.notes = notes;
         this.audit = audit;
+        this.claimGuard = claimGuard;
     }
 
     @Transactional
@@ -109,12 +112,21 @@ public class ShareService {
         if (!account.doctorApproved) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bác sĩ chưa được duyệt");
         }
+        long now = System.currentTimeMillis();
+        if (claimGuard.isBlocked(doctor.id(), now)) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                "Nhập sai mã quá nhiều lần · vui lòng chờ 1 phút rồi thử lại");
+        }
         String rawToken = request.token().trim();
         if (rawToken.startsWith("medipass:")) rawToken = rawToken.substring("medipass:".length()).trim();
         ShareGrant grant = shares.findLockedByTokenHash(sha256(rawToken)).orElse(null);
-        long now = System.currentTimeMillis();
         if (grant == null || grant.status != ShareStatus.QR_READY || grant.qrExpiresAtEpochMs < now) {
+            boolean limitReached = claimGuard.recordFailure(doctor.id(), now);
             audit.record(doctor.id(), doctor.id(), "QR_REJECTED", "Mã QR không hợp lệ, đã dùng hoặc hết hạn");
+            if (limitReached) {
+                // One alert for the whole burst instead of one per attempt (BS2-07).
+                audit.record(doctor.id(), doctor.id(), "QR_RATE_LIMITED", "Nhập sai mã chia sẻ quá nhiều lần trong 1 phút");
+            }
             throw new ResponseStatusException(HttpStatus.GONE, "Mã QR không hợp lệ hoặc đã hết hạn");
         }
         grant.doctorId = doctor.id();

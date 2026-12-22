@@ -299,6 +299,24 @@ Không đặt hai biến này thì bài kiểm thử tự bỏ qua. Bài dùng k
 
 > Bản **debug** không bật chặn chụp màn hình (`FLAG_SECURE`) để chiếu demo được, và màn hình mã QR có nút *Sao chép mã (bản debug)* để dán vào ô *Nhập mã thủ công* của bác sĩ trên máy ảo. Bản release vẫn chặn chụp màn hình và không có nút này.
 
+### 8.6. Tình huống biên của bác sĩ: camera, xoay máy, mở lại app, mất mạng, bấm 2 lần, hết giờ
+Bài `DoctorEdgeCasesE2ETest` (8 bài) chạy app bác sĩ thật trên Robolectric với máy chủ thật. Mất mạng được giả lập bằng một bộ chuyển tiếp nằm giữa app và máy chủ. Phiên hết giờ được rút ngắn bằng cách sửa cơ sở dữ liệu H2, nên phải chạy máy chủ với H2 ở chế độ `AUTO_SERVER`:
+```powershell
+$env:SPRING_DATASOURCE_URL="jdbc:h2:file:./data/medipass;AUTO_SERVER=TRUE"
+.\gradlew.bat :backend:bootRun
+```
+Chạy **từng bài một** (khi chạy chung một lần, bài sau có thể dùng lại trạng thái đăng nhập của bài trước):
+```powershell
+$env:MEDIPASS_E2E_BASE_URL="http://localhost:8081/"
+$env:MEDIPASS_E2E_PATIENT2="le.thi.hai@test.vn:matkhau-cua-ban"
+$env:MEDIPASS_E2E_H2_JAR="<đường dẫn tới h2-*.jar>"
+$env:MEDIPASS_E2E_H2_URL="jdbc:h2:file:E:/code/Medipas-patched/backend/data/medipass;AUTO_SERVER=TRUE"
+.\gradlew.bat :app:testDebugUnitTest --tests "*DoctorEdgeCasesE2ETest.losingTheNetwork"
+```
+Tên các bài: `cameraButtonScanResultAndBackground`, `rotationKeepsWhatTheDoctorWasDoing`, `closingAndReopeningTheApp`, `losingTheNetwork`, `doubleTaps`, `sessionReallyExpires`, `switchingDoctorAccountsDoesNotLeakPatients`, `emptyScreensSayWhatToDo`. Kiểm thử máy chủ tương ứng: `python doctor_edge.py`, với biến `H2_JAR` và `H2_URL`.
+
+> Máy chủ giới hạn mỗi bác sĩ **10 lần nhập sai mã mỗi phút** (`app.security.claim-failures-per-minute`). Chạy `doctor_edge.py` xong, cần chờ 1 phút trước khi chạy bài giao diện với cùng bác sĩ.
+
 ---
 
 ## Bước 9. Danh sách kiểm tra các lỗi đã vá
@@ -337,6 +355,13 @@ Dùng bảng này để nhóm tự xác nhận từng lỗi đã được sửa.
 | BS-11 | Hết giờ vẫn thấy hồ sơ; hồ sơ mới không tự hiện | Chờ phiên hết giờ | Hồ sơ biến mất ngay khi đồng hồ về 0; có gợi ý *Tải lại hồ sơ* |
 | BS-12 | Lộ tên bệnh nhân trước khi đồng ý | Gửi mã, chưa đồng ý | Chưa hiện tên bệnh nhân |
 | BS-13 | Khung trống, quét mã tranh chấp với đồng bộ | Mở tab Quét QR; quét mã ngay lúc app đồng bộ | Không còn khung trống; yêu cầu không bị ghi đè thành “hết hạn” |
+| BS2-01 | Bấm “Mở camera quét QR” làm app văng | Bấm nút trên máy ảo | Mở màn hình quét, không văng |
+| BS2-02 | Mở app khi mất mạng bị đăng xuất | Bật chế độ máy bay, mở app, rồi tắt chế độ máy bay | Hiện “Không kết nối được máy chủ”, có mạng thì tự vào lại, không phải gõ mật khẩu |
+| BS2-03 | Tắt hẳn app rồi mở lại không bị khóa | Vuốt tắt app, mở lại | Màn hình “Ứng dụng đã khóa”, phải mở khóa mới thấy hồ sơ |
+| BS2-04 | Mất mạng báo “Máy chủ từ chối mã” | Mất mạng rồi bấm Gửi mã | “Không kết nối được máy chủ · mã vẫn dùng được…” |
+| BS2-05 | Mất mạng vẫn ghi “API ĐÃ KẾT NỐI” | Mất mạng 15 giây | Đầu trang đổi màu: “MẤT KẾT NỐI · dữ liệu cập nhật lúc …” |
+| BS2-06 | Bấm 2 lần mở 2 màn hình quét | Bấm thật nhanh 2 lần nút camera | Chỉ 1 màn hình quét |
+| BS2-07 | Không giới hạn đoán mã | Nhập sai mã 11 lần trong 1 phút | Lần thứ 11 bị chặn “Nhập sai mã quá nhiều lần”; admin thấy 1 cảnh báo QR_RATE_LIMITED |
 ---
 
 ## Bước 10. Lỗi thường gặp và cách xử lý

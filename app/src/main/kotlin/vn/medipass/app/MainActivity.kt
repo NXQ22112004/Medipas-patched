@@ -119,6 +119,10 @@ class MainActivity : FragmentActivity() {
   }
 
   private fun authenticateForUnlock(title: String, onAuthenticated: () -> Unit) {
+    if (BuildConfig.DEBUG && vn.medipass.app.security.TestHooks.autoUnlockForTests) {
+      onAuthenticated()
+      return
+    }
     val prompt = BiometricPrompt(
       this,
       ContextCompat.getMainExecutor(this),

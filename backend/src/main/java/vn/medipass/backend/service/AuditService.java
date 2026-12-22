@@ -119,7 +119,7 @@ public class AuditService {
 
     @Transactional(readOnly = true)
     public List<AuditEvent> securityAlerts() {
-        return events.findByActionInOrderByIdDesc(List.of("LOGIN_FAILED", "QR_REJECTED", "ACCOUNT_LOCKED", "DOCTOR_REJECTED", "REFRESH_TOKEN_REUSE"));
+        return events.findByActionInOrderByIdDesc(List.of("LOGIN_FAILED", "QR_REJECTED", "QR_RATE_LIMITED", "ACCOUNT_LOCKED", "DOCTOR_REJECTED", "REFRESH_TOKEN_REUSE"));
     }
 
     private String hash(String canonical) {

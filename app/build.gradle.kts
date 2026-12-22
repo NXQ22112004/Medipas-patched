@@ -88,6 +88,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.rootbeer)
   implementation(libs.zxing.embedded)
+  implementation(libs.androidx.fragment.ktx)
   implementation(libs.retrofit.core)
   implementation(libs.retrofit.gson)
   testImplementation("junit:junit:4.13.2")

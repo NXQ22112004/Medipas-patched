@@ -143,6 +143,11 @@ fun MediPassApp(
   var destination by rememberSaveable { mutableStateOf("Tổng quan") }
   var roleMenu by remember { mutableStateOf(false) }
   var appLocked by rememberSaveable { mutableStateOf(false) }
+  // A fresh start with a saved login (app closed or killed) is locked too, not only a long stay in the background (BS2-03).
+  val locked = appLocked || (state.needsUnlock && state.authenticated)
+  val unlocked = { appLocked = false; state.needsUnlock = false }
+  // Only one scanner at a time: a fast double tap must not stack two camera screens (BS2-06).
+  var scanning by rememberSaveable { mutableStateOf(false) }
   var backgroundedAt by rememberSaveable { mutableLongStateOf(0L) }
   val snackbar = remember { SnackbarHostState() }
   var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -170,8 +175,8 @@ fun MediPassApp(
       backgroundedAt = 0L
     }
   }
-  LaunchedEffect(appLocked) {
-    if (appLocked) onUnlock("Mở khóa MediPass") { appLocked = false }
+  LaunchedEffect(locked) {
+    if (locked) onUnlock("Mở khóa MediPass") { unlocked() }
   }
 
   LaunchedEffect(Unit) {
@@ -189,6 +194,7 @@ fun MediPassApp(
   }
 
   val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+    scanning = false
     result.contents?.let { code ->
       state.requestAccess(code)
     }
@@ -204,7 +210,7 @@ fun MediPassApp(
     containerColor = canvas,
     snackbarHost = { SnackbarHost(hostState = snackbar) },
     bottomBar = {
-      if (state.authenticated && !appLocked) {
+      if (state.authenticated && !locked) {
         NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
           navItems.forEach { item ->
             NavigationBarItem(
@@ -218,10 +224,12 @@ fun MediPassApp(
       }
     }
   ) { inner ->
-    if (appLocked) {
+    if (locked) {
       AppLockScreen {
-        onUnlock("Mở khóa MediPass") { appLocked = false }
+        onUnlock("Mở khóa MediPass") { unlocked() }
       }
+    } else if (!state.authenticated && state.reconnecting) {
+      ReconnectScreen(state, Modifier.fillMaxSize().padding(inner))
     } else if (!state.authenticated) {
       LoginScreen(state, Modifier.fillMaxSize().padding(inner))
     } else {
@@ -270,9 +278,13 @@ fun MediPassApp(
       }
 
       Text(
-        if (state.authenticated) "API ĐÃ KẾT NỐI · ${state.userEmail}" else "CHƯA KẾT NỐI API · KHỞI ĐỘNG SPRING BOOT",
-        modifier = Modifier.fillMaxWidth().background(Color(0xFFEAF2F0)).padding(vertical = 5.dp),
-        color = mutedInk,
+        when {
+          !state.authenticated -> "CHƯA KẾT NỐI API · KHỞI ĐỘNG SPRING BOOT"
+          !state.online -> "MẤT KẾT NỐI · " + (if (state.lastOnlineAt > 0) "dữ liệu cập nhật lúc " + formatTime(state.lastOnlineAt) + " · " else "") + "đang thử lại"
+          else -> "API ĐÃ KẾT NỐI · ${state.userEmail}"
+        },
+        modifier = Modifier.fillMaxWidth().background(if (state.online) Color(0xFFEAF2F0) else softAmber).padding(vertical = 5.dp),
+        color = if (state.online) mutedInk else amber,
         fontSize = 9.sp,
         fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center,
@@ -302,7 +314,13 @@ fun MediPassApp(
               .setBeepEnabled(false)
               .setOrientationLocked(false)
               .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            scanLauncher.launch(options)
+            if (!scanning) {
+              scanning = true
+              runCatching { scanLauncher.launch(options) }.onFailure {
+                scanning = false
+                state.showMessage("Không mở được camera · hãy nhập mã bằng tay ở ô bên dưới")
+              }
+            }
           },
           onDestination = { destination = it }
         )
@@ -321,9 +339,25 @@ private fun AppLockScreen(onUnlock: () -> Unit) {
   ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
       Text("MediPass", color = teal, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp)
-      Text("Ứng dụng đã khóa sau khi rời nền.", color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, textAlign = TextAlign.Center)
+      Text("Ứng dụng đã khóa để bảo vệ hồ sơ.", color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, textAlign = TextAlign.Center)
       Text("Xác thực bằng sinh trắc học hoặc mã khóa thiết bị để tiếp tục.", color = mutedInk, fontSize = 13.sp, textAlign = TextAlign.Center)
       PrimaryAction("Mở khóa", onClick = onUnlock)
+    }
+  }
+}
+
+@Composable
+private fun ReconnectScreen(state: DemoAppState, modifier: Modifier = Modifier) {
+  Box(modifier.background(canvas).padding(24.dp), contentAlignment = Alignment.Center) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+      Text("MediPass", color = teal, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp)
+      Text("Không kết nối được máy chủ", color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, textAlign = TextAlign.Center)
+      Text(
+        "Bạn vẫn đang đăng nhập. MediPass sẽ tự vào lại khi có mạng, không cần gõ lại mật khẩu.",
+        color = mutedInk, fontSize = 13.sp, textAlign = TextAlign.Center
+      )
+      PrimaryAction(if (state.loading) "Đang kết nối…" else "Thử lại ngay", enabled = !state.loading) { state.retryConnection() }
+      TextButton(onClick = { state.forgetSavedLogin() }) { Text("Đăng nhập tài khoản khác") }
     }
   }
 }

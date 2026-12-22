@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -148,6 +149,21 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   var securityAlerts by mutableStateOf<List<SecurityAlertDto>>(emptyList())
     private set
   private var lastSyncAt = 0L
+  /** False after a request failed because the server could not be reached (BS2-05). */
+  var online by mutableStateOf(true)
+    private set
+  /** Last time the server answered, shown while offline. */
+  var lastOnlineAt by mutableStateOf(0L)
+    private set
+  /** Started with a saved login but the server cannot be reached yet; the app keeps retrying (BS2-02). */
+  var reconnecting by mutableStateOf(false)
+    private set
+  private var retryNow = false
+  /**
+   * True when this app process (or a fresh ViewModel after the app was closed) starts with a saved login.
+   * The screen must then be locked until the user unlocks, as after a long time in the background (BS2-03).
+   */
+  var needsUnlock by mutableStateOf(false)
   private var doctorSessionsLoaded = false
   private var restoring = false
   private var pendingClaimToken: String? = null
@@ -155,6 +171,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   private val syncMutex = Mutex()
 
   init {
+    needsUnlock = tokenStore.read() != null
     restoreSession()
   }
 
@@ -213,6 +230,8 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         // Clear the local session even when the server cannot be reached.
       } finally {
         tokenStore.clear()
+        needsUnlock = false
+        online = true
         authenticated = false
         authRole = "PATIENT"
         userName = ""
@@ -251,16 +270,40 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     scope.launch {
       loading = true
       try {
-        applyUser(api.me())
-        authenticated = true
-        loadRemoteData(quiet = true)
-      } catch (_: Exception) {
-        tokenStore.clear()
-        pendingClaimToken = null
-        toast = "Phiên đăng nhập đã hết hạn · hãy đăng nhập lại"
+        while (true) {
+          try {
+            applyUser(api.me())
+            authenticated = true
+            markOnline()
+            loadRemoteData(quiet = true)
+            break
+          } catch (error: Exception) {
+            if (isNetworkError(error) && tokenStore.read() != null) {
+              // No network is not an expired login: keep the saved login and try again (BS2-02).
+              if (!reconnecting) toast = "Không kết nối được máy chủ · MediPass sẽ tự vào lại khi có mạng"
+              reconnecting = true
+              online = false
+              loading = false
+              retryNow = false
+              for (i in 0 until 50) {
+                if (retryNow || tokenStore.read() == null) break
+                delay(100)
+              }
+              if (tokenStore.read() == null) break
+              loading = true
+              continue
+            }
+            tokenStore.clear()
+            needsUnlock = false
+            pendingClaimToken = null
+            toast = "Phiên đăng nhập đã hết hạn · hãy đăng nhập lại"
+            break
+          }
+        }
       } finally {
         loading = false
         restoring = false
+        reconnecting = false
       }
       // A QR scanned while the session was still being restored (e.g. the screen was recreated) is sent now (BS-03).
       pendingClaimToken?.let { token ->
@@ -269,6 +312,27 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
       }
     }
   }
+
+  /** "Thử lại ngay" on the reconnect screen. */
+  fun retryConnection() {
+    retryNow = true
+  }
+
+  /** "Đăng nhập tài khoản khác" on the reconnect screen: forget the saved login on this device. */
+  fun forgetSavedLogin() {
+    tokenStore.clear()
+    needsUnlock = false
+    pendingClaimToken = null
+    retryNow = true
+  }
+
+  private fun markOnline() {
+    online = true
+    lastOnlineAt = System.currentTimeMillis()
+  }
+
+  private fun isNetworkError(error: Exception): Boolean =
+    error is java.io.IOException || ((error as? HttpException)?.code() ?: 0) >= 500
 
   private fun applyUser(user: vn.medipass.app.data.api.UserDto) {
     authRole = user.role
@@ -321,9 +385,16 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
           doctorSessionsLoaded = true
         }
         sent = true
+        markOnline()
         toast = "Đã gửi yêu cầu · chờ bệnh nhân xác nhận trên điện thoại của họ"
       } catch (error: Exception) {
-        toast = errorMessage(error, "Máy chủ từ chối mã chia sẻ")
+        toast = if (isNetworkError(error)) {
+          // The code never reached the server, so it is still valid (BS2-04).
+          online = false
+          "Không kết nối được máy chủ · mã vẫn dùng được, hãy bấm Gửi mã lại khi có mạng"
+        } else {
+          errorMessage(error, "Máy chủ từ chối mã chia sẻ")
+        }
       } finally {
         claiming = false
         onDone(sent)
@@ -505,6 +576,8 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   }
 
   fun resolveToast() { toast = null }
+
+  fun showMessage(message: String) { toast = message }
   fun notify(message: String) { toast = message }
 
   fun startNewShare() {
@@ -513,7 +586,9 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   }
 
   fun tick(now: Long = System.currentTimeMillis()) {
-    if (!authenticated || syncMutex.isLocked || now - lastSyncAt < 15_000L) return
+    // While offline, check again sooner so the doctor sees the network come back (BS2-05).
+    val interval = if (online) 15_000L else 5_000L
+    if (!authenticated || syncMutex.isLocked || now - lastSyncAt < interval) return
     lastSyncAt = now
     scope.launch { loadRemoteData(quiet = true) }
   }
@@ -576,7 +651,9 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         }
       }
       if (!quiet) lastSyncAt = System.currentTimeMillis()
+      markOnline()
     } catch (error: Exception) {
+      if (isNetworkError(error)) online = false
       if (!quiet || (error as? HttpException)?.code() == 401) toast = errorMessage(error, "Không tải được dữ liệu máy chủ")
     } finally {
       syncMutex.unlock()
@@ -595,6 +672,10 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   }.getOrNull()
 
   private fun errorMessage(error: Exception, fallback: String): String {
+    if (error is java.io.IOException) {
+      online = false
+      return "Không kết nối được máy chủ · kiểm tra wifi/4G rồi thử lại"
+    }
     val http = error as? HttpException
     if (http?.code() == 401 && authenticated) {
       // Refresh already failed in ApiProvider; the server session is gone, so return to the login screen.
