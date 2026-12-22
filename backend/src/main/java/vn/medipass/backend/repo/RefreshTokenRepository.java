@@ -15,4 +15,10 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Stri
     Optional<RefreshToken> findLockedByTokenHash(@Param("tokenHash") String tokenHash);
 
     List<RefreshToken> findByAccountId(String accountId);
+
+    List<RefreshToken> findByAccountIdAndDeviceId(String accountId, String deviceId);
+
+    /** A device stays signed in while it holds a refresh token that is not revoked or expired. */
+    boolean existsByAccountIdAndDeviceIdAndRevokedAtEpochMsIsNullAndExpiresAtEpochMsGreaterThanAndIssuedAtEpochMsLessThanEqual(
+        String accountId, String deviceId, long now, long accessIssuedAt);
 }

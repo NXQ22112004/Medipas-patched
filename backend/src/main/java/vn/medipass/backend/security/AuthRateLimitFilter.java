@@ -30,8 +30,11 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !("POST".equals(request.getMethod()) && request.getRequestURI().startsWith("/api/auth/")
-            && !request.getRequestURI().equals("/api/auth/logout"));
+        String uri = request.getRequestURI();
+        // Refreshing a session needs a valid 256-bit refresh token, so it cannot be used to guess passwords. Counting it
+        // made a whole clinic behind one wifi address hit the limit just by keeping its apps signed in (CH-03).
+        return !("POST".equals(request.getMethod()) && uri.startsWith("/api/auth/")
+            && !uri.equals("/api/auth/logout") && !uri.equals("/api/auth/logout-all") && !uri.equals("/api/auth/refresh"));
     }
 
     @Override

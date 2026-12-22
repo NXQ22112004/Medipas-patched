@@ -116,6 +116,10 @@ public final class ApiDtos {
     public record DoctorReviewView(String id, String email, String displayName, String organization, boolean doctorApproved, String status) {}
     public record DoctorDecisionRequest(@NotNull Boolean approved) {}
     public record IntegrityResponse(boolean valid, Long brokenAtEventId, long checkedEvents, String summary) {}
-    public record SecurityAlertView(String action, String detail, long occurredAtEpochMs) {}
+    /** [label] is the Vietnamese name of the event; the account and device say who and where (AD-04). */
+    public record SecurityAlertView(String action, String detail, long occurredAtEpochMs,
+                                    String label, String accountEmail, String accountName, String device) {}
+    public record AccountAdminView(String id, String email, String displayName, String role, String status,
+                                   Long lockedUntilEpochMs) {}
     public record ErrorResponse(String code, String message) {}
 }

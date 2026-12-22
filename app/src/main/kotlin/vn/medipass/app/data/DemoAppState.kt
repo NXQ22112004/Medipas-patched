@@ -147,6 +147,9 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   var pendingDoctors by mutableStateOf<List<DoctorReviewDto>>(emptyList())
     private set
   var securityAlerts by mutableStateOf<List<SecurityAlertDto>>(emptyList())
+
+  /** Admin: every account, to find and unlock one that is locked after wrong passwords (AD-05). */
+  var accounts by mutableStateOf<List<vn.medipass.app.data.api.AccountAdminDto>>(emptyList())
     private set
   private var lastSyncAt = 0L
   /** False after a request failed because the server could not be reached (BS2-05). */
@@ -165,6 +168,25 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
    */
   var needsUnlock by mutableStateOf(false)
   private var doctorSessionsLoaded = false
+
+  /** A closed session the patient has dismissed with "Tạo phiên chia sẻ mới"; polling must not bring it back (BN-01). */
+  private var dismissedShareId: String? = null
+
+  /** One request at a time for each button that changes data, so a double tap acts once. */
+  var busy by mutableStateOf<String?>(null)
+    private set
+
+  private inline fun guarded(action: String, crossinline block: suspend () -> Unit) {
+    if (busy != null) return
+    busy = action
+    scope.launch {
+      try {
+        block()
+      } finally {
+        busy = null
+      }
+    }
+  }
   private var restoring = false
   private var pendingClaimToken: String? = null
   /** One sync or claim at a time, so a background sync cannot overwrite a claim that just finished (BS-13). */
@@ -344,14 +366,17 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   }
 
   fun createShare(scopes: List<String>, durationMinutes: Int, allowNotes: Boolean) {
-    scope.launch {
+    guarded("createShare") {
       try {
         requireRole("PATIENT")
         val created = api.createShare(CreateShareBody(scopes, durationMinutes, allowNotes))
+        created.token?.let { code -> tokenStore.saveShareCode(created.id, code, created.qrExpiresAtEpochMs) }
+        dismissedShareId = null
         share = created.toSession()
         accessRequest = false
         toast = "Mã chia sẻ đã được máy chủ tạo · token chỉ trả một lần"
-        loadRemoteData(quiet = true)
+        // The QR is on screen already; refresh in the background so "Hủy mã QR" works at once.
+        scope.launch { loadRemoteData(quiet = true) }
       } catch (error: Exception) {
         toast = errorMessage(error, "Không tạo được phiên chia sẻ")
       }
@@ -432,7 +457,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
 
   fun approveAccess() {
     val current = share ?: return
-    scope.launch {
+    guarded("approveAccess") {
       try {
         requireRole("PATIENT")
         api.decideShare(current.id, DecisionBody(true))
@@ -447,7 +472,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
 
   fun declineAccess() {
     val current = share ?: return
-    scope.launch {
+    guarded("declineAccess") {
       try {
         api.decideShare(current.id, DecisionBody(false))
         accessRequest = false
@@ -462,7 +487,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
 
   /** Patient: ends one specific session (there can be several doctors at once). */
   fun revokeShareById(shareId: String) {
-    scope.launch {
+    guarded("revokeShareById") {
       try {
         requireRole("PATIENT")
         api.revokeShare(shareId)
@@ -476,7 +501,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
 
   fun revokeShare() {
     val current = share ?: return
-    scope.launch {
+    guarded("revokeShare") {
       try {
         api.revokeShare(current.id)
         accessRequest = false
@@ -517,7 +542,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
 
   fun approveNote(approved: Boolean) {
     val noteId = pendingNoteId ?: return
-    scope.launch {
+    guarded("approveNote") {
       try {
         api.reviewNote(noteId, NoteReviewBody(approved))
         pendingNote = null
@@ -531,7 +556,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   }
 
   fun approveDoctor(doctorId: String, approved: Boolean) {
-    scope.launch {
+    guarded("approveDoctor") {
       try {
         api.decideDoctor(doctorId, DecisionBody(approved))
         toast = if (approved) "Máy chủ đã duyệt tài khoản bác sĩ" else "Máy chủ đã từ chối tài khoản bác sĩ"
@@ -542,8 +567,21 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     }
   }
 
+  fun unlockAccount(accountId: String) {
+    guarded("unlockAccount") {
+      try {
+        api.unlockAccount(accountId)
+        toast = "Đã mở khóa tài khoản · người dùng đăng nhập lại được ngay"
+        loadRemoteData(quiet = true)
+      } catch (error: Exception) {
+        if (isNetworkError(error)) online = false
+        toast = errorMessage(error, "Không mở khóa được tài khoản")
+      }
+    }
+  }
+
   fun verifyIntegrity() {
-    scope.launch {
+    guarded("verifyIntegrity") {
       try {
         val result = api.verifyAudit()
         integrityResult = result.valid
@@ -558,15 +596,45 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     }
   }
 
-  fun createPatientRecord(scopeName: String, title: String, content: String, facility: String? = null, clinician: String? = null, diagnosis: String? = null, visitDateEpochMs: Long? = null) {
-    scope.launch {
+  /**
+   * Adds a record, or changes it when [recordId] is given. [onSaved] runs only after the server accepted it, so the
+   * form keeps what was typed when the network or the server says no (BN-03), and a double tap saves once.
+   */
+  fun savePatientRecord(
+    recordId: String?, scopeName: String, title: String, content: String, facility: String? = null,
+    clinician: String? = null, diagnosis: String? = null, visitDateEpochMs: Long? = null, onSaved: () -> Unit = {}
+  ) {
+    guarded("saveRecord") {
       try {
         requireRole("PATIENT")
-        api.createPatientRecord(CreateRecordBody(scopeName, title.trim(), content.trim(), facility, clinician, diagnosis, visitDateEpochMs))
-        toast = "Hồ sơ đã được lưu mã hóa trên máy chủ"
+        val body = CreateRecordBody(scopeName, title.trim(), content.trim(), facility, clinician, diagnosis, visitDateEpochMs)
+        if (recordId == null) api.createPatientRecord(body) else api.updatePatientRecord(recordId, body)
+        markOnline()
+        toast = if (recordId == null) "Hồ sơ đã được lưu mã hóa trên máy chủ" else "Đã lưu thay đổi của hồ sơ"
+        onSaved()
         patientRecords = api.patientRecords().map { it.toPatientRecord() }
       } catch (error: Exception) {
+        if (isNetworkError(error)) online = false
         toast = errorMessage(error, "Không lưu được hồ sơ")
+      }
+    }
+  }
+
+  fun createPatientRecord(scopeName: String, title: String, content: String, facility: String? = null, clinician: String? = null, diagnosis: String? = null, visitDateEpochMs: Long? = null) =
+    savePatientRecord(null, scopeName, title, content, facility, clinician, diagnosis, visitDateEpochMs)
+
+  /** Removes a record the patient added by mistake (BN-04). */
+  fun deletePatientRecord(recordId: String, onDeleted: () -> Unit = {}) {
+    guarded("deleteRecord") {
+      try {
+        val response = api.deletePatientRecord(recordId)
+        if (!response.isSuccessful && response.code() != 404) throw retrofit2.HttpException(response)
+        toast = "Đã xóa hồ sơ"
+        onDeleted()
+        patientRecords = api.patientRecords().map { it.toPatientRecord() }
+      } catch (error: Exception) {
+        if (isNetworkError(error)) online = false
+        toast = errorMessage(error, "Không xóa được hồ sơ")
       }
     }
   }
@@ -581,8 +649,27 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   fun notify(message: String) { toast = message }
 
   fun startNewShare() {
+    dismissedShareId = share?.id
     share = null
     accessRequest = false
+  }
+
+  /** Cancels a QR that has not been scanned yet. */
+  fun cancelQr() {
+    val current = share ?: return
+    guarded("cancelQr") {
+      try {
+        api.revokeShare(current.id)
+        tokenStore.clearShareCode()
+        dismissedShareId = current.id
+        share = null
+        toast = "Đã hủy mã QR · mã cũ không dùng được nữa"
+        loadRemoteData(quiet = true)
+      } catch (error: Exception) {
+        if (isNetworkError(error)) online = false
+        toast = errorMessage(error, "Không hủy được mã QR")
+      }
+    }
   }
 
   fun tick(now: Long = System.currentTimeMillis()) {
@@ -601,7 +688,9 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
           val previous = share
           val sessions = api.myShares()
           val latest = sessions.firstOrNull()
-          share = latest?.toSession(previous?.takeIf { it.id == latest.id }?.token)
+          share = latest?.takeIf { it.id != dismissedShareId }
+            ?.toSession(previous?.takeIf { it.id == latest.id }?.token ?: tokenStore.readShareCode(latest.id))
+          if (latest?.status != "QR_READY") tokenStore.clearShareCode()
           // With several doctors allowed at once, every readable session must stay visible and revocable.
           patientActiveShares = sessions.drop(1).filter { it.status == "ACTIVE" }.map { it.toSession() }
           val pending = api.pendingShare()
@@ -648,6 +737,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
           doctorAccounts = api.allDoctors()
           pendingDoctors = doctorAccounts.filter { it.status == "PENDING" || (it.status.isBlank() && !it.doctorApproved) }
           securityAlerts = api.alerts()
+          accounts = runCatching { api.allAccounts() }.getOrDefault(accounts)
         }
       }
       if (!quiet) lastSyncAt = System.currentTimeMillis()
@@ -662,7 +752,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
 
   private fun requireRole(expected: String) {
     if (!authenticated || authRole != expected) {
-      throw IllegalStateException("Đăng nhập bằng tài khoản " + expected + " để tiếp tục")
+      throw IllegalStateException("Đăng nhập bằng tài khoản " + roleLabel(expected).lowercase() + " để tiếp tục")
     }
   }
 
@@ -732,4 +822,60 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
 fun timeLeft(timestamp: Long?): String {
   val remaining = ((timestamp ?: 0L) - System.currentTimeMillis()).coerceAtLeast(0L) / 1_000L
   return "%02d:%02d".format(remaining / 60, remaining % 60)
+}
+
+/** Vietnamese names for the codes the server uses (BN-07, BN-08, AD-04). */
+fun roleLabel(role: String): String = when (role) {
+  "PATIENT" -> "Bệnh nhân"
+  "DOCTOR" -> "Bác sĩ"
+  "ADMIN" -> "Quản trị viên"
+  else -> role
+}
+
+fun shareStatusLabel(status: ShareStatus?): String = when (status) {
+  null -> "Chưa có phiên"
+  ShareStatus.QR_READY -> "Mã QR đang chờ quét"
+  ShareStatus.WAITING_FOR_PATIENT -> "Chờ bạn đồng ý"
+  ShareStatus.ACTIVE -> "Đang mở"
+  ShareStatus.REVOKED -> "Đã đóng"
+  ShareStatus.EXPIRED -> "Đã hết hạn"
+  ShareStatus.QR_EXPIRED -> "Mã QR đã hết hạn"
+}
+
+fun accountStatusLabel(status: String): String = when (status) {
+  "ACTIVE", "APPROVED" -> "Đang hoạt động"
+  "PENDING" -> "Chờ duyệt"
+  "DISABLED" -> "Đã khóa / thu hồi"
+  "LOCKED" -> "Tạm khóa do sai mật khẩu"
+  else -> status
+}
+
+fun auditActionLabel(action: String): String = when (action) {
+  "LOGIN_SUCCESS" -> "Đăng nhập"
+  "LOGIN_FAILED" -> "Đăng nhập sai"
+  "LOGOUT" -> "Đăng xuất"
+  "ACCOUNT_LOCKED" -> "Tài khoản bị khóa tạm thời"
+  "ACCOUNT_UNLOCKED" -> "Admin mở khóa tài khoản"
+  "ACCOUNT_REGISTERED" -> "Tạo tài khoản"
+  "REFRESH_TOKEN_REUSE" -> "Phiên đăng nhập bị dùng lại bất thường"
+  "HEALTH_RECORD_CREATED" -> "Thêm hồ sơ"
+  "HEALTH_RECORD_UPDATED" -> "Sửa hồ sơ"
+  "HEALTH_RECORD_DELETED" -> "Xóa hồ sơ"
+  "HEALTH_RECORD_READ" -> "Bác sĩ xem hồ sơ"
+  "SHARE_CREATED" -> "Tạo mã chia sẻ"
+  "SHARE_CLAIMED" -> "Bác sĩ quét mã"
+  "SHARE_APPROVED" -> "Đồng ý chia sẻ"
+  "SHARE_DECLINED" -> "Từ chối chia sẻ"
+  "SHARE_REVOKED" -> "Thu hồi quyền xem"
+  "SHARE_EXPIRED" -> "Phiên chia sẻ hết hạn"
+  "SHARE_SUPERSEDED" -> "Phiên cũ được thay bằng phiên mới"
+  "NOTE_SUBMITTED" -> "Bác sĩ gửi ghi chú"
+  "NOTE_APPROVED" -> "Duyệt ghi chú"
+  "NOTE_REJECTED" -> "Từ chối ghi chú"
+  "QR_REJECTED" -> "Mã chia sẻ không hợp lệ"
+  "QR_RATE_LIMITED" -> "Nhập sai mã chia sẻ quá nhiều lần"
+  "DOCTOR_APPROVED" -> "Duyệt tài khoản bác sĩ"
+  "DOCTOR_REJECTED" -> "Từ chối / thu hồi tài khoản bác sĩ"
+  "DEMO_DATA_SEEDED" -> "Tạo dữ liệu mẫu"
+  else -> action.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
 }

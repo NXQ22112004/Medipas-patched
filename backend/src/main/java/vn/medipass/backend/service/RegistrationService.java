@@ -82,9 +82,7 @@ public class RegistrationService {
     @Transactional(noRollbackFor = ResponseStatusException.class)
     public ApiDtos.UserView register(ApiDtos.RegisterRequest request) {
         String email = normalize(request.email());
-        if (accounts.findByEmailIgnoreCase(email).isPresent()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Email đã được sử dụng");
-        }
+        // The OTP is checked first: only the owner of the mailbox can learn whether it is already registered (BN-06).
         EmailOtpChallenge challenge = challenges.findById(email)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hãy yêu cầu mã OTP trước"));
         if (challenge.expiresAtEpochMs < System.currentTimeMillis() || challenge.attempts >= MAX_ATTEMPTS) {
@@ -95,6 +93,10 @@ public class RegistrationService {
             challenge.attempts++;
             if (challenge.attempts >= MAX_ATTEMPTS) challenges.delete(challenge);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã OTP không đúng");
+        }
+        if (accounts.findByEmailIgnoreCase(email).isPresent()) {
+            challenges.delete(challenge);
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Email đã được sử dụng");
         }
         Role role;
         try {

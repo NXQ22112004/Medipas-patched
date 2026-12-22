@@ -53,7 +53,7 @@ public class RefreshTokenService {
         stored.tokenVersion = account.tokenVersion;
         tokens.save(stored);
 
-        JwtService.IssuedToken access = jwt.issue(account);
+        JwtService.IssuedToken access = jwt.issue(account, deviceId);
         return new IssuedSession(access.value(), access.expiresAtEpochMs(), rawToken, stored.expiresAtEpochMs);
     }
 
@@ -95,6 +95,17 @@ public class RefreshTokenService {
     public void revokeAll(String accountId) {
         long now = System.currentTimeMillis();
         List<RefreshToken> existing = tokens.findByAccountId(accountId);
+        for (RefreshToken token : existing) {
+            if (token.revokedAtEpochMs == null) token.revokedAtEpochMs = now;
+        }
+        tokens.saveAll(existing);
+    }
+
+    /** Logs out one app install: its refresh tokens stop working, and so do its access tokens (BN-05). */
+    @Transactional
+    public void revokeDevice(String accountId, String deviceId) {
+        long now = System.currentTimeMillis();
+        List<RefreshToken> existing = tokens.findByAccountIdAndDeviceId(accountId, deviceId);
         for (RefreshToken token : existing) {
             if (token.revokedAtEpochMs == null) token.revokedAtEpochMs = now;
         }

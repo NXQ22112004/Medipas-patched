@@ -317,6 +317,18 @@ Tên các bài: `cameraButtonScanResultAndBackground`, `rotationKeepsWhatTheDoct
 
 > Máy chủ giới hạn mỗi bác sĩ **10 lần nhập sai mã mỗi phút** (`app.security.claim-failures-per-minute`). Chạy `doctor_edge.py` xong, cần chờ 1 phút trước khi chạy bài giao diện với cùng bác sĩ.
 
+### 8.7. Bệnh nhân và admin: mọi màn hình, xoay máy, mở lại app, mất mạng, bấm 2 lần
+Bài `PatientAdminE2ETest` (6 bài) chạy app thật trên Robolectric với máy chủ thật, giống 8.6. Bài đăng ký đọc mã OTP từ hộp thư `aiosmtpd`, nên cần thêm biến `MEDIPASS_E2E_MAILBOX`. Mỗi bài nên chạy trên **dữ liệu sạch** (xóa `backend/data`, khởi động lại máy chủ):
+```powershell
+$env:MEDIPASS_E2E_BASE_URL="http://localhost:8081/"
+$env:MEDIPASS_E2E_PATIENT2="le.thi.hai@test.vn:matkhau-cua-ban"
+$env:MEDIPASS_E2E_MAILBOX="E:/mail/box"
+.\gradlew.bat :app:testDebugUnitTest --tests "*PatientAdminE2ETest.patientShareFlow"
+```
+Tên các bài: `patientEveryScreenSpeaksVietnamese`, `patientRecords`, `patientShareFlow`, `patientOfflineAndReopen`, `patientRegistrationAndLogout`, `adminEveryScreen`. Kiểm thử máy chủ tương ứng: `python patient_admin_flows.py` (49 ca).
+
+> Robolectric không vẽ cửa sổ hộp thoại, nên bài kiểm thử tự đo và vẽ lại hộp thoại trước mỗi bước (hàm `pump()`); nếu viết bài mới có hộp thoại, hãy dùng các hàm trợ giúp có sẵn trong file.
+
 ---
 
 ## Bước 9. Danh sách kiểm tra các lỗi đã vá
@@ -362,6 +374,21 @@ Dùng bảng này để nhóm tự xác nhận từng lỗi đã được sửa.
 | BS2-05 | Mất mạng vẫn ghi “API ĐÃ KẾT NỐI” | Mất mạng 15 giây | Đầu trang đổi màu: “MẤT KẾT NỐI · dữ liệu cập nhật lúc …” |
 | BS2-06 | Bấm 2 lần mở 2 màn hình quét | Bấm thật nhanh 2 lần nút camera | Chỉ 1 màn hình quét |
 | BS2-07 | Không giới hạn đoán mã | Nhập sai mã 11 lần trong 1 phút | Lần thứ 11 bị chặn “Nhập sai mã quá nhiều lần”; admin thấy 1 cảnh báo QR_RATE_LIMITED |
+| BN-01 | Màn hình tạo phiên mới tự quay về “Bạn đã đóng phiên” | Thu hồi phiên → *Tạo phiên chia sẻ mới* → chờ 30 giây | Màn hình chọn mục vẫn ở nguyên |
+| BN-02 | Mã QR mất khi xoay máy / mở lại app | Tạo QR, xoay máy, vuốt tắt app rồi mở lại | Mã QR còn hạn vẫn hiện (mã được giữ mã hóa trên máy đến khi hết hạn) |
+| BN-03 | Thêm hồ sơ lỗi là mất chữ | Tắt mạng rồi bấm Lưu | Báo mất kết nối, hộp thoại và chữ còn nguyên; có mạng bấm Lưu lại là xong |
+| BN-04 | Không sửa / xóa được hồ sơ, không nhập ngày khám | Thêm hồ sơ có ngày khám, bấm *Sửa*, *Xóa* | Sửa và xóa được; xóa có hỏi lại |
+| BN-05 | Đăng xuất một máy văng mọi máy | Đăng nhập 2 máy, đăng xuất máy 1 | Máy 2 vẫn dùng được; máy 1 không dùng lại được token cũ |
+| BN-06 | Dò được email đã có tài khoản qua đăng ký | Gửi đăng ký với email có thật và email lạ, không có OTP | Cùng câu trả lời “Hãy yêu cầu mã OTP trước” |
+| BN-07, BN-08 | Mã tiếng Anh và chuỗi mã khó hiểu | Mở mọi tab của bệnh nhân và admin | Toàn bộ là tiếng Việt (“Đăng nhập sai”, “Đã đóng”, “Bệnh nhân”…) |
+| BN-10 | Bộ lọc “Khám bệnh” lẫn “Bệnh nền” | Tab Hồ sơ → từng bộ lọc | Mỗi bộ lọc đúng một loại; có lọc Dị ứng, Bệnh nền |
+| AD-04 | Cảnh báo không nói tài khoản nào | Đăng nhập sai mật khẩu → Admin → Cảnh báo | Thẻ cảnh báo ghi tên, email tài khoản và thiết bị |
+| AD-05 | Admin không mở khóa được tài khoản | Nhập sai mật khẩu 5 lần → Admin → Cảnh báo → *Tài khoản người dùng* | Thấy “Tạm khóa do sai mật khẩu”, bấm *Mở khóa tài khoản* là đăng nhập lại được |
+| AD-06 | Tổng quan admin không có nút Từ chối | Có bác sĩ chờ duyệt → Tổng quan | Có cả *Từ chối* và *Duyệt tài khoản bác sĩ* |
+| CH-02 | Máy không vân tay / không mã khóa bị kẹt | Máy ảo chỉ đặt mã PIN → Tạo QR; máy không đặt gì → màn hình khóa | Mã PIN dùng được cho thao tác nhạy cảm (Android 11+); màn hình khóa có *Đăng nhập lại bằng mật khẩu* |
+| CH-03 | Cả phòng khám chung wifi bị chặn | Nhiều máy tự làm mới phiên | Làm mới phiên không còn bị tính vào giới hạn đăng nhập |
+| MC-01 | Nhiều người lưu cùng lúc làm máy chủ nghẽn | `edge.py` ca `EDGE-CHAIN-RACE` (20 luồng ghi cùng lúc) | Xong trong vài giây, chuỗi HMAC hợp lệ. Số đường nối CSDL (`MEDIPASS_DB_POOL`, mặc định 50) phải lớn hơn số luồng xử lý (`MEDIPASS_HTTP_THREADS`, mặc định 40) |
+| BN2 | Bấm 2 lần ở Lưu / Đồng ý / Duyệt / Thu hồi / Mở khóa | Bấm thật nhanh 2 lần | Máy chủ nhận đúng 1 yêu cầu, không báo lỗi giả |
 ---
 
 ## Bước 10. Lỗi thường gặp và cách xử lý

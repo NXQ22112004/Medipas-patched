@@ -18,6 +18,8 @@ public class JwtService {
     private static final Pattern SUBJECT = Pattern.compile("\"sub\":\"([^\"]+)\"");
     private static final Pattern EXPIRY = Pattern.compile("\"exp\":([0-9]+)");
     private static final Pattern VERSION = Pattern.compile("\"ver\":([0-9]+)");
+    private static final Pattern ISSUED_MS = Pattern.compile("\"iatms\":([0-9]+)");
+    private static final Pattern DEVICE = Pattern.compile("\"dev\":\"([A-Za-z0-9._-]{1,64})\"");
     private static final long TOKEN_LIFETIME_MS;
 
     static {
@@ -44,9 +46,16 @@ public class JwtService {
     }
 
     public IssuedToken issue(Account account) {
-        long expiresAt = System.currentTimeMillis() + TOKEN_LIFETIME_MS;
+        return issue(account, null);
+    }
+
+    /** The token names the app install it was issued to, so logging out one phone does not log out the others. */
+    public IssuedToken issue(Account account, String deviceId) {
+        long issuedAt = System.currentTimeMillis();
+        long expiresAt = issuedAt + TOKEN_LIFETIME_MS;
         String role = account.role.name();
-        String payloadJson = "{\"sub\":\"" + account.id + "\",\"role\":\"" + role + "\",\"exp\":" + (expiresAt / 1000L) + ",\"ver\":" + account.tokenVersion + "}";
+        String device = deviceId == null ? "" : ",\"dev\":\"" + deviceId + "\",\"iatms\":" + issuedAt;
+        String payloadJson = "{\"sub\":\"" + account.id + "\",\"role\":\"" + role + "\",\"exp\":" + (expiresAt / 1000L) + ",\"ver\":" + account.tokenVersion + device + "}";
         String payload = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8));
         String unsigned = HEADER + "." + payload;
@@ -73,7 +82,10 @@ public class JwtService {
             if (subject.isBlank() || expirySeconds * 1000L <= System.currentTimeMillis()) {
                 throw new InvalidTokenException();
             }
-            return new TokenClaims(subject, role, version);
+            Matcher device = DEVICE.matcher(json);
+            Matcher issued = ISSUED_MS.matcher(json);
+            return new TokenClaims(subject, role, version, device.find() ? device.group(1) : null,
+                issued.find() ? Long.parseLong(issued.group(1)) : 0L);
         } catch (InvalidTokenException exception) {
             throw exception;
         } catch (Exception exception) {
@@ -99,7 +111,7 @@ public class JwtService {
     }
 
     public record IssuedToken(String value, long expiresAtEpochMs) {}
-    public record TokenClaims(String subject, String role, int version) {}
+    public record TokenClaims(String subject, String role, int version, String deviceId, long issuedAtEpochMs) {}
 
     public static final class InvalidTokenException extends RuntimeException {
         public InvalidTokenException() { super("Invalid or expired token"); }

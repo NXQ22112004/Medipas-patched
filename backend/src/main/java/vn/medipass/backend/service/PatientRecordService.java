@@ -57,6 +57,44 @@ public class PatientRecordService {
         return view(record);
     }
 
+    /** A patient corrects a record typed wrongly (BN-04). Only their own records can be changed. */
+    @Transactional
+    public ApiDtos.HealthRecordView update(SessionUser patient, String recordId, ApiDtos.CreateHealthRecordRequest request) {
+        requirePatient(patient);
+        if (!ALLOWED_SCOPES.contains(request.scope())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Loại hồ sơ không hợp lệ");
+        }
+        HealthRecord record = owned(patient, recordId);
+        record.scope = request.scope();
+        record.title = request.title().trim();
+        record.content = request.content().trim();
+        record.facility = blankToNull(request.facility());
+        record.clinician = blankToNull(request.clinician());
+        record.diagnosis = blankToNull(request.diagnosis());
+        record.visitDateEpochMs = request.visitDateEpochMs();
+        records.save(record);
+        audit.record(patient.id(), patient.id(), "HEALTH_RECORD_UPDATED", "Bệnh nhân sửa một mục hồ sơ", record.id);
+        return view(record);
+    }
+
+    /** A patient removes a record they added by mistake (BN-04). */
+    @Transactional
+    public void delete(SessionUser patient, String recordId) {
+        requirePatient(patient);
+        HealthRecord record = owned(patient, recordId);
+        records.delete(record);
+        audit.record(patient.id(), patient.id(), "HEALTH_RECORD_DELETED", "Bệnh nhân xóa một mục hồ sơ", record.id);
+    }
+
+    private HealthRecord owned(SessionUser patient, String recordId) {
+        HealthRecord record = records.findById(recordId).orElse(null);
+        // Someone else's record answers like a missing one, so record ids cannot be probed.
+        if (record == null || !record.patientId.equals(patient.id())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hồ sơ");
+        }
+        return record;
+    }
+
     private static ApiDtos.HealthRecordView view(HealthRecord record) {
         return new ApiDtos.HealthRecordView(
             record.id, record.scope, record.title, record.content, record.recordedAtEpochMs,

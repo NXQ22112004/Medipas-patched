@@ -73,10 +73,45 @@ public class AdminController {
 
     @GetMapping("/alerts")
     public List<ApiDtos.SecurityAlertView> alerts() {
-        return audit.securityAlerts().stream()
-            .limit(100)
-            .map(event -> new ApiDtos.SecurityAlertView(event.action, event.detail, event.occurredAtEpochMs))
+        var events = audit.securityAlerts().stream().limit(100).toList();
+        var ids = new java.util.HashSet<String>();
+        events.forEach(event -> { ids.add(event.subjectPatientId); ids.add(event.actorId); });
+        var byId = new java.util.HashMap<String, Account>();
+        accounts.findAllById(ids).forEach(account -> byId.put(account.id, account));
+        return events.stream().map(event -> {
+            Account account = byId.get(event.subjectPatientId);
+            if (account == null) account = byId.get(event.actorId);
+            return new ApiDtos.SecurityAlertView(
+                event.action, event.detail, event.occurredAtEpochMs, AuditService.label(event.action),
+                account == null ? null : account.email, account == null ? null : account.displayName,
+                event.deviceInfo == null || "unknown".equals(event.deviceInfo) ? event.device : event.deviceInfo);
+        }).toList();
+    }
+
+    /** Every account, so the admin can find a patient who is locked out (AD-05). */
+    @GetMapping("/accounts")
+    public List<ApiDtos.AccountAdminView> allAccounts() {
+        long now = System.currentTimeMillis();
+        return accounts.findAll().stream()
+            .sorted(java.util.Comparator.comparing((Account a) -> a.role.name()).thenComparing(a -> a.displayName == null ? "" : a.displayName))
+            .map(a -> {
+                boolean locked = a.lockedUntilEpochMs != null && a.lockedUntilEpochMs > now;
+                String status = locked ? "LOCKED" : !a.enabled ? "DISABLED" : a.role == Role.DOCTOR && !a.doctorApproved ? "PENDING" : "ACTIVE";
+                return new ApiDtos.AccountAdminView(a.id, a.email, a.displayName, a.role.name(), status, locked ? a.lockedUntilEpochMs : null);
+            })
             .toList();
+    }
+
+    /** Lifts the 15-minute lock after too many wrong passwords, e.g. when the owner called the clinic (AD-05). */
+    @PostMapping("/accounts/{accountId}/unlock")
+    public ApiDtos.AccountAdminView unlock(@PathVariable String accountId) {
+        Account account = accounts.findById(accountId).orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "Không tìm thấy tài khoản"));
+        account.lockedUntilEpochMs = null;
+        account.failedLoginAttempts = 0;
+        accounts.save(account);
+        var admin = requestUser.current();
+        audit.record(admin.id(), account.id, "ACCOUNT_UNLOCKED", "Admin mở khóa tài khoản");
+        return allAccounts().stream().filter(a -> a.id().equals(account.id)).findFirst().orElseThrow();
     }
 
     @PostMapping("/audit/verify")

@@ -101,6 +101,20 @@ public class AuthService {
     public void logout(SessionUser user) {
         Account account = accounts.findById(user.id())
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        if (user.deviceId() != null) {
+            // Only this phone is signed out; the patient's other devices keep working (BN-05).
+            refreshTokens.revokeDevice(account.id, user.deviceId());
+            audit.record(account.id, account.id, "LOGOUT", "Đăng xuất trên một thiết bị", null, user.deviceId());
+            return;
+        }
+        logoutEverywhere(user);
+    }
+
+    /** Signs out every device of the account, e.g. after a lost phone. */
+    @Transactional
+    public void logoutEverywhere(SessionUser user) {
+        Account account = accounts.findById(user.id())
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
         account.tokenVersion++;
         accounts.save(account);
         refreshTokens.revokeAll(account.id);

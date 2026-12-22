@@ -2,7 +2,11 @@ package vn.medipass.backend.controller;
 
 import jakarta.validation.Valid;
 import java.util.List;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -30,5 +34,16 @@ public class PatientRecordController {
     @PostMapping
     public ApiDtos.HealthRecordView create(@Valid @RequestBody ApiDtos.CreateHealthRecordRequest request) {
         return records.create(requestUser.current(), request);
+    }
+
+    @PutMapping("/{recordId}")
+    public ApiDtos.HealthRecordView update(@PathVariable String recordId, @Valid @RequestBody ApiDtos.CreateHealthRecordRequest request) {
+        return records.update(requestUser.current(), recordId, request);
+    }
+
+    @DeleteMapping("/{recordId}")
+    public ResponseEntity<Void> delete(@PathVariable String recordId) {
+        records.delete(requestUser.current(), recordId);
+        return ResponseEntity.noContent().build();
     }
 }

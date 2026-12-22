@@ -118,6 +118,20 @@ public class AuditService {
     }
 
     @Transactional(readOnly = true)
+    /** Vietnamese names of audit actions, for the admin screens. */
+    public static String label(String action) {
+        return switch (action == null ? "" : action) {
+            case "LOGIN_FAILED" -> "Đăng nhập sai";
+            case "ACCOUNT_LOCKED" -> "Tài khoản bị khóa tạm thời";
+            case "ACCOUNT_UNLOCKED" -> "Admin mở khóa tài khoản";
+            case "QR_REJECTED" -> "Mã chia sẻ không hợp lệ";
+            case "QR_RATE_LIMITED" -> "Nhập sai mã chia sẻ quá nhiều lần";
+            case "DOCTOR_REJECTED" -> "Từ chối / thu hồi tài khoản bác sĩ";
+            case "REFRESH_TOKEN_REUSE" -> "Phiên đăng nhập bị dùng lại bất thường";
+            default -> action;
+        };
+    }
+
     public List<AuditEvent> securityAlerts() {
         return events.findByActionInOrderByIdDesc(List.of("LOGIN_FAILED", "QR_REJECTED", "QR_RATE_LIMITED", "ACCOUNT_LOCKED", "DOCTOR_REJECTED", "REFRESH_TOKEN_REUSE"));
     }

@@ -50,4 +50,10 @@ public class AuthController {
         auth.logout(requestUser.current());
         return ResponseEntity.noContent().build();
     }
+
+    @PostMapping("/logout-all")
+    public ResponseEntity<Void> logoutAll() {
+        auth.logoutEverywhere(requestUser.current());
+        return ResponseEntity.noContent().build();
+    }
 }

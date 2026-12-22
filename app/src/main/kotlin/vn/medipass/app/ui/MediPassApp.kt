@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -52,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -88,6 +90,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import vn.medipass.app.data.ShareSession
 import vn.medipass.app.data.ShareStatus
 import vn.medipass.app.data.timeLeft
+import vn.medipass.app.data.roleLabel
+import vn.medipass.app.data.shareStatusLabel
+import vn.medipass.app.data.accountStatusLabel
+import vn.medipass.app.data.auditActionLabel
 import vn.medipass.app.ui.theme.MediPassTheme
 
 private enum class UserRole(val apiRole: String, val title: String, val person: String) {
@@ -225,7 +231,7 @@ fun MediPassApp(
     }
   ) { inner ->
     if (locked) {
-      AppLockScreen {
+      AppLockScreen(onSignOut = { state.signOut() }) {
         onUnlock("Mở khóa MediPass") { unlocked() }
       }
     } else if (!state.authenticated && state.reconnecting) {
@@ -332,7 +338,7 @@ fun MediPassApp(
 }
 
 @Composable
-private fun AppLockScreen(onUnlock: () -> Unit) {
+private fun AppLockScreen(onSignOut: () -> Unit = {}, onUnlock: () -> Unit) {
   Box(
     Modifier.fillMaxSize().background(canvas).padding(24.dp),
     contentAlignment = Alignment.Center
@@ -342,6 +348,8 @@ private fun AppLockScreen(onUnlock: () -> Unit) {
       Text("Ứng dụng đã khóa để bảo vệ hồ sơ.", color = ink, fontWeight = FontWeight.Bold, fontSize = 17.sp, textAlign = TextAlign.Center)
       Text("Xác thực bằng sinh trắc học hoặc mã khóa thiết bị để tiếp tục.", color = mutedInk, fontSize = 13.sp, textAlign = TextAlign.Center)
       PrimaryAction("Mở khóa", onClick = onUnlock)
+      // Way out for a phone without screen lock or fingerprint: the password is asked again instead (CH-02).
+      TextButton(onClick = onSignOut) { Text("Đăng nhập lại bằng mật khẩu") }
     }
   }
 }
@@ -502,7 +510,7 @@ private fun AdminContent(
 ) {
   when (destination) {
     "Bác sĩ" -> DoctorReviewScreen(state, onStepUp)
-    "Cảnh báo" -> SecurityAlertsScreen(state)
+    "Cảnh báo" -> SecurityAlertsScreen(state, onStepUp)
     "Toàn vẹn" -> IntegrityScreen(state)
     else -> AdminHome(state, onStepUp)
   }
@@ -568,9 +576,10 @@ private fun PrimaryAction(text: String, modifier: Modifier = Modifier, enabled: 
 }
 
 @Composable
-private fun SecondaryAction(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun SecondaryAction(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
   OutlinedButton(
     onClick = onClick,
+    enabled = enabled,
     modifier = modifier.fillMaxWidth().height(48.dp),
     shape = RoundedCornerShape(15.dp)
   ) {
@@ -623,7 +632,7 @@ private fun PatientHome(
     SectionTitle("Tình trạng lưu trữ", "Xem hồ sơ") { onDestination("Hồ sơ") }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
       MetricCard("Hồ sơ", state.patientRecords.size.toString(), "▤", Modifier.weight(1f))
-      MetricCard("Phiên chia sẻ", state.share?.status?.name ?: "Không có", "⌗", Modifier.weight(1f))
+      MetricCard("Phiên chia sẻ", shareStatusLabel(state.share?.status), "⌗", Modifier.weight(1f))
       MetricCard("Nhật ký", state.auditEntries.size.toString(), "◷", Modifier.weight(1f))
     }
 
@@ -698,11 +707,13 @@ private fun AccessRequestCard(state: DemoAppState, onStepUp: (String, () -> Unit
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
       OutlinedButton(
         onClick = { state.declineAccess() },
+        enabled = state.busy == null,
         modifier = Modifier.weight(1f).height(48.dp),
         shape = RoundedCornerShape(14.dp)
       ) { Text("Từ chối", color = red) }
       Button(
         onClick = { onStepUp("Xác nhận chia sẻ") { state.approveAccess() } },
+        enabled = state.busy == null,
         modifier = Modifier.weight(1f).height(48.dp),
         shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.buttonColors(containerColor = teal)
@@ -718,8 +729,8 @@ private fun PendingNoteCard(note: String, state: DemoAppState) {
     Text(note, color = ink, fontSize = 13.sp, lineHeight = 19.sp)
     Text(state.pendingNoteDoctor.ifBlank { "Bác sĩ" } + " · Chỉ lưu sau khi bạn đồng ý", color = mutedInk, fontSize = 11.sp)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      OutlinedButton(onClick = { state.approveNote(false) }, modifier = Modifier.weight(1f)) { Text("Từ chối", color = red) }
-      Button(onClick = { state.approveNote(true) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = teal)) { Text("Duyệt") }
+      OutlinedButton(onClick = { state.approveNote(false) }, enabled = state.busy == null, modifier = Modifier.weight(1f)) { Text("Từ chối", color = red) }
+      Button(onClick = { state.approveNote(true) }, enabled = state.busy == null, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = teal)) { Text("Duyệt") }
     }
   }
 }
@@ -738,7 +749,10 @@ private fun ShareSetupScreen(
     "Xét nghiệm 3 tháng gần nhất" to true,
     "Lần khám gần đây" to false
   )
-  val selected = remember { mutableStateListOf("Dị ứng", "Thuốc đang dùng", "Xét nghiệm 3 tháng gần nhất") }
+  // Saved across rotation, so a changed selection is not silently reset before the QR is made.
+  val selected = rememberSaveable(
+    saver = androidx.compose.runtime.saveable.listSaver(save = { it.toList() }, restore = { it.toMutableStateList() })
+  ) { mutableStateListOf("Dị ứng", "Thuốc đang dùng", "Xét nghiệm 3 tháng gần nhất") }
   var duration by rememberSaveable { mutableStateOf(30) }
   var allowNotes by rememberSaveable { mutableStateOf(false) }
 
@@ -778,7 +792,11 @@ private fun ShareSetupScreen(
     }
     SoftCard {
       SectionTitle("Quyền của bác sĩ")
-      Row(verticalAlignment = Alignment.CenterVertically) {
+      // The whole row toggles, not only the small box, like the content choices above.
+      Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { allowNotes = !allowNotes },
+        verticalAlignment = Alignment.CenterVertically
+      ) {
         Checkbox(checked = allowNotes, onCheckedChange = { allowNotes = it })
         Column {
           Text("Cho phép gửi ghi chú / đơn thuốc", color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -845,7 +863,7 @@ private fun ShareQrScreen(session: ShareSession, clock: Long, state: DemoAppStat
       }
     }
     OtherActiveSharesCard(state, clock)
-    SecondaryAction("Hủy mã QR") { state.revokeShare(); onDestination("Chia sẻ") }
+    SecondaryAction("Hủy mã QR", enabled = state.busy == null) { state.cancelQr(); onDestination("Chia sẻ") }
   }
 }
 
@@ -885,6 +903,7 @@ private fun ActiveShareScreen(session: ShareSession, state: DemoAppState, clock:
       Text("Thu hồi sẽ khóa các yêu cầu tiếp theo ngay lập tức.", color = mutedInk, fontSize = 12.sp)
       Button(
         onClick = { state.revokeShare() },
+        enabled = state.busy == null,
         modifier = Modifier.fillMaxWidth().height(50.dp),
         shape = RoundedCornerShape(15.dp),
         colors = ButtonDefaults.buttonColors(containerColor = red)
@@ -939,34 +958,54 @@ private fun durationLabel(minutes: Int): String = when (minutes) {
   else -> minutes.toString() + " phút"
 }
 
+private val recordScopes = listOf("Dị ứng", "Thuốc đang dùng", "Bệnh nền", "Xét nghiệm 3 tháng gần nhất", "Lần khám gần đây")
+private val recordFilters = listOf(
+  "Tất cả" to null, "Dị ứng" to "Dị ứng", "Thuốc" to "Thuốc đang dùng", "Bệnh nền" to "Bệnh nền",
+  "Xét nghiệm" to "Xét nghiệm 3 tháng gần nhất", "Khám bệnh" to "Lần khám gần đây"
+)
+private const val TITLE_MAX = 160
+private const val CONTENT_MAX = 3000
+private val viDate = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.forLanguageTag("vi")).apply { isLenient = false }
+
+/** Parses dd/MM/yyyy; null when empty, or Long.MIN_VALUE when the text is not a valid past date. */
+private fun parseVisitDate(text: String): Long? {
+  if (text.isBlank()) return null
+  val parsed = runCatching { viDate.parse(text.trim())?.time }.getOrNull() ?: return Long.MIN_VALUE
+  return if (parsed > System.currentTimeMillis()) Long.MIN_VALUE else parsed
+}
+
 @Composable
 private fun RecordsScreen(state: DemoAppState) {
   var filter by rememberSaveable { mutableStateOf("Tất cả") }
-  var addDialog by remember { mutableStateOf(false) }
+  // Everything in the form is saved across rotation and kept until the server has accepted it (BN-03).
+  var addDialog by rememberSaveable { mutableStateOf(false) }
+  var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+  var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
   var newTitle by rememberSaveable { mutableStateOf("") }
   var newContent by rememberSaveable { mutableStateOf("") }
   var facility by rememberSaveable { mutableStateOf("") }
   var clinician by rememberSaveable { mutableStateOf("") }
   var diagnosis by rememberSaveable { mutableStateOf("") }
+  var visitDate by rememberSaveable { mutableStateOf("") }
   var newScope by rememberSaveable { mutableStateOf("Lần khám gần đây") }
   val records = state.patientRecords
 
+  fun clearForm() {
+    newTitle = ""; newContent = ""; facility = ""; clinician = ""; diagnosis = ""; visitDate = ""
+    newScope = "Lần khám gần đây"; editingId = null; addDialog = false
+  }
+
   Page {
     PageTitle("HỒ SƠ CỦA BẠN", "Giấy tờ khám bệnh", "Hồ sơ được tải từ máy chủ và mã hóa khi lưu.")
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-      listOf("Tất cả", "Đơn thuốc", "Xét nghiệm", "Khám bệnh").forEach { label ->
+    // One filter per record type, so "Khám bệnh" no longer also shows "Bệnh nền" (BN-10).
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      recordFilters.forEach { (label, _) ->
         FilterChip(selected = filter == label, onClick = { filter = label }, label = { Text(label, fontSize = 10.sp) })
       }
     }
-    PrimaryAction("＋  Thêm hồ sơ") { addDialog = true }
-    val filteredRecords = records.filter { record ->
-      when (filter) {
-        "Tất cả" -> true
-        "Đơn thuốc" -> record.scope.contains("Thuốc", ignoreCase = true)
-        "Xét nghiệm" -> record.scope.contains("Xét nghiệm", ignoreCase = true)
-        else -> record.scope.contains("khám", ignoreCase = true) || record.scope.contains("bệnh", ignoreCase = true)
-      }
-    }
+    PrimaryAction("＋  Thêm hồ sơ") { clearForm(); addDialog = true }
+    val wanted = recordFilters.firstOrNull { it.first == filter }?.second
+    val filteredRecords = records.filter { wanted == null || it.scope == wanted }
     if (filteredRecords.isEmpty()) {
       SoftCard {
         Text(if (records.isEmpty()) "Chưa có hồ sơ lưu trên máy chủ" else "Không có hồ sơ thuộc bộ lọc này", color = ink, fontWeight = FontWeight.SemiBold)
@@ -981,55 +1020,93 @@ private fun RecordsScreen(state: DemoAppState) {
           }
           Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(record.title, color = ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            Text(record.scope + " · " + java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.forLanguageTag("vi")).format(java.util.Date(record.recordedAt)), color = mutedInk, fontSize = 11.sp)
+            Text(record.scope + " · " + viDate.format(java.util.Date(record.visitDate ?: record.recordedAt)), color = mutedInk, fontSize = 11.sp)
             Text(record.content, color = ink, fontSize = 12.sp, lineHeight = 17.sp)
             record.facility?.takeIf { it.isNotBlank() }?.let { Text("Cơ sở: $it", color = mutedInk, fontSize = 11.sp) }
             record.clinician?.takeIf { it.isNotBlank() }?.let { Text("Bác sĩ: $it", color = mutedInk, fontSize = 11.sp) }
             record.diagnosis?.takeIf { it.isNotBlank() }?.let { Text("Chẩn đoán: $it", color = mutedInk, fontSize = 11.sp) }
           }
         }
+        // A record typed wrongly can be corrected or removed (BN-04).
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          TextButton(onClick = {
+            editingId = record.id; newScope = record.scope; newTitle = record.title; newContent = record.content
+            facility = record.facility.orEmpty(); clinician = record.clinician.orEmpty(); diagnosis = record.diagnosis.orEmpty()
+            visitDate = record.visitDate?.let { viDate.format(java.util.Date(it)) }.orEmpty()
+            addDialog = true
+          }) { Text("Sửa") }
+          TextButton(onClick = { deletingId = record.id }) { Text("Xóa", color = red) }
+        }
       }
     }
   }
   if (addDialog) {
+    val parsedDate = parseVisitDate(visitDate)
+    val problem = when {
+      newTitle.isBlank() -> "Nhập tên hồ sơ"
+      newContent.isBlank() -> "Nhập nội dung"
+      newTitle.length > TITLE_MAX -> "Tên hồ sơ tối đa $TITLE_MAX ký tự"
+      parsedDate == Long.MIN_VALUE -> "Ngày khám phải theo dạng ngày/tháng/năm và không ở tương lai"
+      else -> null
+    }
     AlertDialog(
-      onDismissRequest = { addDialog = false },
-      title = { Text("Thêm hồ sơ sức khỏe") },
+      onDismissRequest = { if (state.busy == null) addDialog = false },
+      title = { Text(if (editingId == null) "Thêm hồ sơ sức khỏe" else "Sửa hồ sơ") },
       text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Text("Nội dung sẽ lưu vào cơ sở dữ liệu mã hóa của MediPass.", color = mutedInk, fontSize = 12.sp)
           Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            listOf("Dị ứng", "Thuốc đang dùng", "Bệnh nền", "Xét nghiệm 3 tháng gần nhất", "Lần khám gần đây")
-              .chunked(2)
-              .forEach { scopes ->
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                  scopes.forEach { scopeName ->
-                    FilterChip(selected = newScope == scopeName, onClick = { newScope = scopeName }, label = { Text(scopeName, fontSize = 9.sp) })
-                  }
+            recordScopes.chunked(2).forEach { scopes ->
+              Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                scopes.forEach { scopeName ->
+                  FilterChip(selected = newScope == scopeName, onClick = { newScope = scopeName }, label = { Text(scopeName, fontSize = 9.sp) })
                 }
               }
+            }
           }
-          OutlinedTextField(value = newTitle, onValueChange = { newTitle = it }, label = { Text("Tên hồ sơ") }, singleLine = true)
-          OutlinedTextField(value = facility, onValueChange = { facility = it }, label = { Text("Cơ sở y tế (tùy chọn)") }, singleLine = true)
-          OutlinedTextField(value = clinician, onValueChange = { clinician = it }, label = { Text("Bác sĩ (tùy chọn)") }, singleLine = true)
-          OutlinedTextField(value = diagnosis, onValueChange = { diagnosis = it }, label = { Text("Chẩn đoán (tùy chọn)") }, minLines = 2)
-          OutlinedTextField(value = newContent, onValueChange = { newContent = it }, label = { Text("Ghi chú / nội dung") }, minLines = 3)
+          OutlinedTextField(
+            value = newTitle, onValueChange = { newTitle = it.take(TITLE_MAX) }, label = { Text("Tên hồ sơ") }, singleLine = true,
+            supportingText = { Text("${newTitle.length}/$TITLE_MAX") }
+          )
+          OutlinedTextField(
+            value = visitDate, onValueChange = { visitDate = it.filter { c -> c.isDigit() || c == '/' }.take(10) },
+            label = { Text("Ngày khám (ngày/tháng/năm, tùy chọn)") }, singleLine = true,
+            isError = parsedDate == Long.MIN_VALUE
+          )
+          OutlinedTextField(value = facility, onValueChange = { facility = it.take(250) }, label = { Text("Cơ sở y tế (tùy chọn)") }, singleLine = true)
+          OutlinedTextField(value = clinician, onValueChange = { clinician = it.take(120) }, label = { Text("Bác sĩ (tùy chọn)") }, singleLine = true)
+          OutlinedTextField(value = diagnosis, onValueChange = { diagnosis = it.take(1500) }, label = { Text("Chẩn đoán (tùy chọn)") }, minLines = 2)
+          OutlinedTextField(value = newContent, onValueChange = { newContent = it.take(CONTENT_MAX) }, label = { Text("Ghi chú / nội dung") }, minLines = 3)
+          if (problem != null && (newTitle.isNotEmpty() || newContent.isNotEmpty() || visitDate.isNotEmpty())) {
+            Text(problem, color = red, fontSize = 11.sp)
+          }
+          if (state.busy == "saveRecord") Text("Đang lưu lên máy chủ…", color = mutedInk, fontSize = 11.sp)
         }
       },
       confirmButton = {
-        TextButton(onClick = {
-          if (newTitle.isNotBlank() && newContent.isNotBlank()) {
-            state.createPatientRecord(newScope, newTitle, newContent, facility, clinician, diagnosis)
-            newTitle = ""
-            newContent = ""
-            facility = ""
-            clinician = ""
-            diagnosis = ""
-            addDialog = false
+        TextButton(
+          enabled = problem == null && state.busy == null,
+          onClick = {
+            state.savePatientRecord(
+              editingId, newScope, newTitle, newContent, facility, clinician, diagnosis,
+              parsedDate?.takeIf { it != Long.MIN_VALUE }
+            ) { clearForm() }
           }
-        }) { Text("Lưu") }
+        ) { Text("Lưu") }
       },
-      dismissButton = { TextButton(onClick = { addDialog = false }) { Text("Hủy") } }
+      dismissButton = { TextButton(onClick = { clearForm() }) { Text("Hủy") } }
+    )
+  }
+  deletingId?.let { id ->
+    val record = records.firstOrNull { it.id == id }
+    AlertDialog(
+      onDismissRequest = { deletingId = null },
+      title = { Text("Xóa hồ sơ?") },
+      text = { Text("“${record?.title.orEmpty()}” sẽ bị xóa khỏi máy chủ. Bác sĩ đang được chia sẻ cũng không còn thấy mục này.") },
+      confirmButton = {
+        TextButton(enabled = state.busy == null, onClick = { state.deletePatientRecord(id) { deletingId = null } }) { Text("Xóa hẳn", color = red) }
+      },
+      dismissButton = { TextButton(onClick = { deletingId = null }) { Text("Giữ lại") } }
     )
   }
 }
@@ -1054,12 +1131,14 @@ private fun AuditScreen(state: DemoAppState) {
             Text(if (entry.actor == "Bạn") "●" else "✓", color = teal, fontSize = 13.sp)
           }
           Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(entry.action, color = ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text(auditActionLabel(entry.action), color = ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Text(entry.actor, color = teal, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             Text(entry.detail, color = mutedInk, fontSize = 11.sp)
-            if (entry.resourceId.isNotBlank()) Text("Hồ sơ: ${entry.resourceId}", color = mutedInk, fontSize = 10.sp)
-            Text("Thiết bị: ${entry.deviceInfo}", color = mutedInk, fontSize = 10.sp)
-            Text("Mã cài đặt app: ${entry.device}", color = mutedInk, fontSize = 10.sp)
+            // Record ids and install ids mean nothing to a patient (BN-07): show the record title and the phone model.
+            state.patientRecords.firstOrNull { it.id == entry.resourceId }?.let {
+              Text("Hồ sơ: ${it.title}", color = mutedInk, fontSize = 10.sp)
+            }
+            if (entry.deviceInfo.isNotBlank() && entry.deviceInfo != "unknown") Text("Thiết bị: ${entry.deviceInfo}", color = mutedInk, fontSize = 10.sp)
             Text(java.text.SimpleDateFormat("HH:mm · dd/MM", java.util.Locale.forLanguageTag("vi")).format(java.util.Date(entry.timestamp)), color = mutedInk, fontSize = 10.sp)
           }
         }
@@ -1075,13 +1154,13 @@ private fun ProfileScreen(state: DemoAppState, onStepUp: (String, () -> Unit) ->
     SoftCard {
       SectionTitle("Bảo mật thiết bị")
       SettingRow("Khóa ứng dụng", "Sinh trắc học + Android Keystore")
-      SettingRow("Vai trò", state.authRole)
+      SettingRow("Vai trò", roleLabel(state.authRole))
       SettingRow("Quyền bác sĩ", if (state.authRole != "DOCTOR") "Không áp dụng" else if (state.doctorApproved) "Đã được admin duyệt" else "Chờ admin duyệt")
       SettingRow("Kho hồ sơ", "Mã hóa AES-GCM trong cơ sở dữ liệu máy chủ")
     }
     SoftCard {
       SectionTitle("Phiên chia sẻ")
-      SettingRow("Trạng thái", state.share?.status?.name ?: "Không có phiên")
+      SettingRow("Trạng thái", shareStatusLabel(state.share?.status))
       OutlinedButton(
         onClick = { onStepUp("Xác nhận thu hồi quyền truy cập") { state.revokeShare() } },
         enabled = state.share?.status == ShareStatus.ACTIVE || state.share?.status == ShareStatus.WAITING_FOR_PATIENT || state.share?.status == ShareStatus.QR_READY,
@@ -1338,7 +1417,7 @@ private fun AdminHome(state: DemoAppState, onStepUp: (String, () -> Unit) -> Uni
   Page {
     PageTitle("QUẢN TRỊ BẢO MẬT", "Trung tâm kiểm soát", "Quản lý tài khoản và kiểm tra hệ thống.")
     SoftCard(color = ink) {
-      Pill("QUYỀN ADMIN", color = Color(0xFFB4F0DF), background = Color(0xFF305752))
+      Pill("QUYỀN QUẢN TRỊ", color = Color(0xFFB4F0DF), background = Color(0xFF305752))
       Text("Nhiệm vụ quản trị", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
       Text("Admin không thể đọc nội dung hồ sơ sức khỏe.", color = Color(0xFFC3D5D1), fontSize = 12.sp)
     }
@@ -1354,16 +1433,28 @@ private fun AdminHome(state: DemoAppState, onStepUp: (String, () -> Unit) -> Uni
         Text("Không có tài khoản bác sĩ chờ duyệt.", color = mutedInk, fontSize = 12.sp)
       } else {
         SettingRow(pendingDoctor.displayName, pendingDoctor.email)
-        PrimaryAction("Duyệt tài khoản bác sĩ") {
-          onStepUp("Xác thực thao tác quản trị") { state.approveDoctor(pendingDoctor.id, true) }
+        // Reject next to approve, so a fake doctor can be turned away from the home screen too (AD-06).
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = { onStepUp("Từ chối tài khoản bác sĩ") { state.approveDoctor(pendingDoctor.id, false) } },
+            enabled = state.busy == null,
+            modifier = Modifier.weight(1f).height(48.dp)
+          ) { Text("Từ chối", color = red) }
+          Button(
+            onClick = { onStepUp("Xác thực thao tác quản trị") { state.approveDoctor(pendingDoctor.id, true) } },
+            enabled = state.busy == null,
+            modifier = Modifier.weight(1f).height(48.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = teal)
+          ) { Text("Duyệt tài khoản bác sĩ") }
         }
+        if (state.pendingDoctors.size > 1) Text("Còn ${state.pendingDoctors.size - 1} tài khoản khác ở tab Bác sĩ.", color = mutedInk, fontSize = 11.sp)
       }
     }
     SoftCard(color = softAmber) {
       SectionTitle("Cảnh báo từ máy chủ")
       if (state.securityAlerts.isEmpty()) Text("Không có cảnh báo cần xem.", color = mutedInk, fontSize = 12.sp)
       state.securityAlerts.take(3).forEach { alert ->
-        Text(alert.action + " · " + alert.detail, color = ink, fontSize = 12.sp)
+        Text(alertTitle(alert) + (alert.accountEmail?.let { " · $it" } ?: ""), color = ink, fontSize = 12.sp)
       }
     }
     SoftCard {
@@ -1429,8 +1520,11 @@ private fun DoctorReviewScreen(state: DemoAppState, onStepUp: (String, () -> Uni
   }
 }
 
+private fun alertTitle(alert: vn.medipass.app.data.api.SecurityAlertDto): String =
+  alert.label?.takeIf { it.isNotBlank() && it != alert.action } ?: auditActionLabel(alert.action)
+
 @Composable
-private fun SecurityAlertsScreen(state: DemoAppState) {
+private fun SecurityAlertsScreen(state: DemoAppState, onStepUp: (String, () -> Unit) -> Unit = { _, run -> run() }) {
   Page {
     PageTitle("GIÁM SÁT HỆ THỐNG", "Cảnh báo bảo mật", "Sự kiện do backend ghi nhận và chỉ admin được xem.")
     if (state.securityAlerts.isEmpty()) {
@@ -1442,9 +1536,35 @@ private fun SecurityAlertsScreen(state: DemoAppState) {
           Text("!", color = amber, fontSize = 20.sp, fontWeight = FontWeight.Bold)
           Pill("MÁY CHỦ", color = amber, background = Color.White)
         }
-        Text(alert.action, color = ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(alertTitle(alert), color = ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        // Who and where, so the admin knows which account is being attacked (AD-04).
+        Text("Tài khoản: " + (alert.accountName?.let { "$it · " } ?: "") + (alert.accountEmail ?: "không rõ (email không tồn tại)"), color = ink, fontSize = 12.sp)
+        alert.device?.takeIf { it.isNotBlank() && it != "unknown" }?.let { Text("Thiết bị: $it", color = mutedInk, fontSize = 11.sp) }
         Text(alert.detail, color = mutedInk, fontSize = 11.sp, lineHeight = 16.sp)
         Text(java.text.SimpleDateFormat("dd/MM/yyyy · HH:mm", java.util.Locale.forLanguageTag("vi")).format(java.util.Date(alert.occurredAtEpochMs)), color = mutedInk, fontSize = 10.sp)
+      }
+    }
+    AccountsCard(state, onStepUp)
+  }
+}
+
+/** Every account with its status; a locked one can be unlocked after the owner proved who they are (AD-05). */
+@Composable
+private fun AccountsCard(state: DemoAppState, onStepUp: (String, () -> Unit) -> Unit) {
+  SoftCard {
+    SectionTitle("Tài khoản người dùng")
+    if (state.accounts.isEmpty()) Text("Chưa tải được danh sách tài khoản.", color = mutedInk, fontSize = 12.sp)
+    state.accounts.forEach { account ->
+      Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(account.displayName.ifBlank { account.email }, color = ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Text(account.email + " · " + roleLabel(account.role) + " · " + accountStatusLabel(account.status), color = mutedInk, fontSize = 11.sp)
+        if (account.status == "LOCKED") {
+          OutlinedButton(
+            onClick = { onStepUp("Mở khóa tài khoản") { state.unlockAccount(account.id) } },
+            enabled = state.busy == null,
+            modifier = Modifier.fillMaxWidth().height(44.dp)
+          ) { Text("Mở khóa tài khoản") }
+        }
       }
     }
   }
@@ -1470,7 +1590,7 @@ private fun IntegrityScreen(state: DemoAppState) {
     }
     state.auditEntries.take(6).forEach { entry ->
       SoftCard {
-        Text(entry.action, color = ink, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        Text(auditActionLabel(entry.action), color = ink, fontWeight = FontWeight.Bold, fontSize = 12.sp)
         Text(entry.actor + " · " + entry.detail, color = mutedInk, fontSize = 11.sp)
       }
     }

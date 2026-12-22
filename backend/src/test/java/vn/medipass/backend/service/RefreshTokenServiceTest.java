@@ -51,7 +51,7 @@ class RefreshTokenServiceTest {
         when(tokenRepository.findByAccountId(account.id)).thenAnswer(invocation -> List.copyOf(storedTokens));
         when(accountRepository.findById(account.id)).thenReturn(Optional.of(account));
         when(accountRepository.save(any(Account.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(jwt.issue(account)).thenReturn(
+        when(jwt.issue(org.mockito.ArgumentMatchers.eq(account), org.mockito.ArgumentMatchers.anyString())).thenReturn(
             new JwtService.IssuedToken("access-1", System.currentTimeMillis() + 60_000),
             new JwtService.IssuedToken("access-2", System.currentTimeMillis() + 60_000)
         );
@@ -98,7 +98,7 @@ class RefreshTokenServiceTest {
         when(tokenRepository.findByAccountId(account.id)).thenAnswer(invocation -> List.copyOf(storedTokens));
         when(accountRepository.findById(account.id)).thenReturn(Optional.of(account));
         when(accountRepository.save(any(Account.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(jwt.issue(account)).thenReturn(new JwtService.IssuedToken("access", System.currentTimeMillis() + 60_000));
+        when(jwt.issue(org.mockito.ArgumentMatchers.eq(account), org.mockito.ArgumentMatchers.anyString())).thenReturn(new JwtService.IssuedToken("access", System.currentTimeMillis() + 60_000));
 
         RefreshTokenService service = new RefreshTokenService(tokenRepository, accountRepository, jwt, audit);
         RefreshTokenService.IssuedSession issued = service.issue(account, originalDevice);

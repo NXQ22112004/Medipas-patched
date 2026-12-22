@@ -37,7 +37,30 @@ class TokenStore(context: Context) {
     preferences.edit()
       .remove(KEY_ACCESS_TOKEN)
       .remove(KEY_REFRESH_TOKEN)
+      .remove(KEY_SHARE_CODE)
       .apply()
+  }
+
+  /**
+   * The server returns a share code only once. It is kept here, encrypted with the Keystore key, until the QR
+   * expires, so closing and reopening the app does not lose a QR the patient is about to show (BN-02).
+   */
+  fun saveShareCode(shareId: String, code: String, expiresAtEpochMs: Long) {
+    preferences.edit().putString(KEY_SHARE_CODE, encrypt("$shareId\n$expiresAtEpochMs\n$code")).apply()
+  }
+
+  fun readShareCode(shareId: String, now: Long = System.currentTimeMillis()): String? {
+    val parts = decrypt(preferences.getString(KEY_SHARE_CODE, null))?.split("\n") ?: return null
+    if (parts.size != 3 || parts[0] != shareId) return null
+    if ((parts[1].toLongOrNull() ?: 0L) <= now) {
+      clearShareCode()
+      return null
+    }
+    return parts[2]
+  }
+
+  fun clearShareCode() {
+    preferences.edit().remove(KEY_SHARE_CODE).apply()
   }
 
   private fun encrypt(value: String): String {
@@ -77,6 +100,7 @@ class TokenStore(context: Context) {
     const val KEY_ACCESS_TOKEN = "access_token"
     const val KEY_REFRESH_TOKEN = "refresh_token"
     const val KEY_DEVICE_ID = "app_install_id"
+    const val KEY_SHARE_CODE = "share_code"
     const val IV_LENGTH = 12
   }
 }

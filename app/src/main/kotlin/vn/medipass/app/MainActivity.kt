@@ -80,6 +80,10 @@ class MainActivity : FragmentActivity() {
   }
 
   private fun authenticateWithKeystore(title: String, onAuthenticated: () -> Unit) {
+    if (BuildConfig.DEBUG && vn.medipass.app.security.TestHooks.autoUnlockForTests) {
+      onAuthenticated()
+      return
+    }
     try {
       val cipher = Cipher.getInstance("AES/GCM/NoPadding")
       cipher.init(Cipher.ENCRYPT_MODE, getOrCreateStepUpKey())
@@ -101,10 +105,18 @@ class MainActivity : FragmentActivity() {
           }
         }
       )
+      // From Android 11 the screen PIN is accepted too, still bound to the Keystore key, so a phone or
+      // emulator without fingerprint can still create a QR or approve (CH-02).
       val promptInfo = BiometricPrompt.PromptInfo.Builder()
         .setTitle(title)
         .setSubtitle("Xác thực để tiếp tục thao tác nhạy cảm")
-        .setNegativeButtonText("Hủy")
+        .apply {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+          } else {
+            setNegativeButtonText("Hủy")
+          }
+        }
         .build()
       prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
     } catch (_: android.security.keystore.KeyPermanentlyInvalidatedException) {
@@ -114,7 +126,10 @@ class MainActivity : FragmentActivity() {
     } catch (_: Exception) {
       // Sensitive actions remain blocked when strong biometric authentication is unavailable,
       // but the user must be told instead of the button silently doing nothing.
-      notifyStepUpUnavailable("Thiết bị chưa bật sinh trắc học mạnh (vân tay/khuôn mặt). Hãy cài đặt trong Cài đặt hệ thống.")
+      notifyStepUpUnavailable(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "Máy chưa đặt mã khóa màn hình hay vân tay. Hãy đặt trong Cài đặt › Bảo mật rồi thử lại."
+        else "Thiết bị chưa bật sinh trắc học mạnh (vân tay/khuôn mặt). Hãy cài đặt trong Cài đặt hệ thống."
+      )
     }
   }
 
@@ -123,12 +138,26 @@ class MainActivity : FragmentActivity() {
       onAuthenticated()
       return
     }
+    // A phone with no fingerprint and no screen PIN cannot unlock: say so instead of a button that does nothing (CH-02).
+    val unlockAuthenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+      BiometricManager.from(this).canAuthenticate(unlockAuthenticators) != BiometricManager.BIOMETRIC_SUCCESS
+    ) {
+      notifyStepUpUnavailable("Máy chưa đặt mã khóa màn hình hay vân tay. Hãy đặt trong Cài đặt, hoặc bấm “Đăng nhập lại bằng mật khẩu”.")
+      return
+    }
     val prompt = BiometricPrompt(
       this,
       ContextCompat.getMainExecutor(this),
       object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
           onAuthenticated()
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+          if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON && errorCode != BiometricPrompt.ERROR_USER_CANCELED) {
+            notifyStepUpUnavailable("Không mở khóa được: $errString")
+          }
         }
       }
     )
@@ -161,10 +190,11 @@ class MainActivity : FragmentActivity() {
       .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
       .setRandomizedEncryptionRequired(true)
       .setUserAuthenticationRequired(true)
-      .setInvalidatedByBiometricEnrollment(true)
       .apply {
+        // A key that also accepts the screen PIN cannot be tied to biometric enrollment.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) setInvalidatedByBiometricEnrollment(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-          setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+          setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
         } else {
           setUserAuthenticationValidityDurationSeconds(-1)
         }
@@ -179,6 +209,7 @@ class MainActivity : FragmentActivity() {
   }
 
   private companion object {
-    const val STEP_UP_KEY_ALIAS = "medipass_step_up_key"
+    // v2: the key also accepts the screen PIN (Android 11+), so it needs a new alias.
+    const val STEP_UP_KEY_ALIAS = "medipass_step_up_key_v2"
   }
 }

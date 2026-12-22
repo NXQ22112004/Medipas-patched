@@ -92,7 +92,24 @@ data class DoctorReviewDto(
   /** PENDING, APPROVED or DISABLED */
   val status: String = ""
 )
-data class SecurityAlertDto(val action: String = "", val detail: String = "", val occurredAtEpochMs: Long = 0)
+data class SecurityAlertDto(
+  val action: String = "",
+  val detail: String = "",
+  val occurredAtEpochMs: Long = 0,
+  val label: String? = null,
+  val accountEmail: String? = null,
+  val accountName: String? = null,
+  val device: String? = null
+)
+
+data class AccountAdminDto(
+  val id: String = "",
+  val email: String = "",
+  val displayName: String = "",
+  val role: String = "",
+  val status: String = "",
+  val lockedUntilEpochMs: Long? = null
+)
 data class IntegrityDto(
   val valid: Boolean = false,
   val brokenAtEventId: Long? = null,

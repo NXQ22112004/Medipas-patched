@@ -2,6 +2,8 @@ package vn.medipass.app.data.api
 
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
+import retrofit2.http.PUT
 import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.POST
@@ -31,6 +33,12 @@ interface MediPassApi {
 
   @POST("api/records")
   suspend fun createPatientRecord(@Body request: CreateRecordBody): HealthRecordDto
+
+  @PUT("api/records/{recordId}")
+  suspend fun updatePatientRecord(@Path("recordId") recordId: String, @Body request: CreateRecordBody): HealthRecordDto
+
+  @DELETE("api/records/{recordId}")
+  suspend fun deletePatientRecord(@Path("recordId") recordId: String): Response<Unit>
 
   @POST("api/shares")
   suspend fun createShare(@Body request: CreateShareBody): ShareDto
@@ -90,6 +98,12 @@ interface MediPassApi {
 
   @GET("api/admin/alerts")
   suspend fun alerts(): List<SecurityAlertDto>
+
+  @GET("api/admin/accounts")
+  suspend fun allAccounts(): List<AccountAdminDto>
+
+  @POST("api/admin/accounts/{accountId}/unlock")
+  suspend fun unlockAccount(@Path("accountId") accountId: String): AccountAdminDto
 
   @POST("api/admin/audit/verify")
   suspend fun verifyAudit(): IntegrityDto
