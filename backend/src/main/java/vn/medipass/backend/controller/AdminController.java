@@ -23,13 +23,22 @@ public class AdminController {
     private final RequestUser requestUser;
     private final AuditService audit;
     private final vn.medipass.backend.service.RefreshTokenService refreshTokens;
+    private final vn.medipass.backend.service.ShareService shares;
 
     public AdminController(AccountRepository accounts, RequestUser requestUser, AuditService audit,
-                           vn.medipass.backend.service.RefreshTokenService refreshTokens) {
+                           vn.medipass.backend.service.RefreshTokenService refreshTokens,
+                           vn.medipass.backend.service.ShareService shares) {
         this.accounts = accounts;
         this.requestUser = requestUser;
         this.audit = audit;
         this.refreshTokens = refreshTokens;
+        this.shares = shares;
+    }
+
+    /** Every doctor account with its status, so a wrong rejection can be undone and an approval withdrawn (BS-09). */
+    @GetMapping("/doctors")
+    public List<ApiDtos.DoctorReviewView> allDoctors() {
+        return accounts.findByRoleOrderByDisplayNameAsc(Role.DOCTOR).stream().map(this::view).toList();
     }
 
     @GetMapping("/doctors/pending")
@@ -44,7 +53,7 @@ public class AdminController {
     @PostMapping("/doctors/{doctorId}/decision")
     public ApiDtos.DoctorReviewView decideDoctor(
         @PathVariable String doctorId,
-        @RequestBody ApiDtos.DoctorDecisionRequest decision
+        @jakarta.validation.Valid @RequestBody ApiDtos.DoctorDecisionRequest decision
     ) {
         Account doctor = accounts.findById(doctorId).orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND));
         if (doctor.role != Role.DOCTOR) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND);
@@ -53,7 +62,10 @@ public class AdminController {
         doctor.enabled = approved;
         if (!approved) doctor.tokenVersion++;
         accounts.save(doctor);
-        if (!approved) refreshTokens.revokeAll(doctor.id);
+        if (!approved) {
+            refreshTokens.revokeAll(doctor.id);
+            shares.closeAllForDoctor(doctor.id);
+        }
         var admin = requestUser.current();
         audit.record(admin.id(), doctor.id, approved ? "DOCTOR_APPROVED" : "DOCTOR_REJECTED", approved ? "Admin duyệt tài khoản bác sĩ" : "Admin từ chối tài khoản bác sĩ");
         return view(doctor);
@@ -74,6 +86,7 @@ public class AdminController {
     }
 
     private ApiDtos.DoctorReviewView view(Account doctor) {
-        return new ApiDtos.DoctorReviewView(doctor.id, doctor.email, doctor.displayName, doctor.organization, doctor.doctorApproved);
+        String status = doctor.doctorApproved && doctor.enabled ? "APPROVED" : doctor.enabled ? "PENDING" : "DISABLED";
+        return new ApiDtos.DoctorReviewView(doctor.id, doctor.email, doctor.displayName, doctor.organization, doctor.doctorApproved, status);
     }
 }

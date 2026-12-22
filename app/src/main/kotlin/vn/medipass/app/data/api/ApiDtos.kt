@@ -41,7 +41,8 @@ data class ShareDto(
   val status: String = "QR_READY",
   val patientName: String = "",
   val doctorName: String = "",
-  val doctorOrganization: String = ""
+  val doctorOrganization: String = "",
+  val closeReason: String? = null
 )
 data class TokenBody(val token: String)
 data class ClaimDto(val shareId: String = "", val status: String = "", val claimedAtEpochMs: Long = 0)
@@ -66,7 +67,9 @@ data class NoteDto(
   val doctorName: String = "",
   val content: String = "",
   val status: String = "",
-  val createdAtEpochMs: Long = 0
+  val createdAtEpochMs: Long = 0,
+  val patientName: String = "",
+  val reviewedAtEpochMs: Long? = null
 )
 data class AuditDto(
   val id: Long = 0,
@@ -85,7 +88,9 @@ data class DoctorReviewDto(
   val email: String = "",
   val displayName: String = "",
   val organization: String? = null,
-  val doctorApproved: Boolean = false
+  val doctorApproved: Boolean = false,
+  /** PENDING, APPROVED or DISABLED */
+  val status: String = ""
 )
 data class SecurityAlertDto(val action: String = "", val detail: String = "", val occurredAtEpochMs: Long = 0)
 data class IntegrityDto(

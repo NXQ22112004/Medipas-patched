@@ -50,6 +50,14 @@ interface MediPassApi {
   @GET("api/shares/active")
   suspend fun activeShares(): List<ShareDto>
 
+  /** Doctor: waiting, active and recently closed sessions of the last 24 hours. */
+  @GET("api/shares/doctor")
+  suspend fun doctorShares(): List<ShareDto>
+
+  /** Doctor: own notes with the patient's decision. */
+  @GET("api/shares/notes/mine")
+  suspend fun myNotes(): List<NoteDto>
+
   @POST("api/shares/{shareId}/decision")
   suspend fun decideShare(@Path("shareId") shareId: String, @Body request: DecisionBody): DecisionDto
 
@@ -70,6 +78,9 @@ interface MediPassApi {
 
   @GET("api/audit")
   suspend fun myAudit(): List<AuditDto>
+
+  @GET("api/admin/doctors")
+  suspend fun allDoctors(): List<DoctorReviewDto>
 
   @GET("api/admin/doctors/pending")
   suspend fun pendingDoctors(): List<DoctorReviewDto>

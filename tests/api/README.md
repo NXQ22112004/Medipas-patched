@@ -1,10 +1,11 @@
 # Kiểm thử API MediPass
 
-Hai script Python gọi thẳng REST API, đóng vai bệnh nhân, bác sĩ, admin và kẻ tấn công.
+Các script Python gọi thẳng REST API, đóng vai bệnh nhân, bác sĩ, admin và kẻ tấn công.
 
 | Script | Số ca | Nội dung |
 | --- | --- | --- |
 | `flows.py` | 73 | Toàn bộ luồng: đăng nhập, đăng ký OTP, duyệt bác sĩ, hồ sơ, chia sẻ QR, ghi chú, nhật ký, refresh token, đăng xuất |
+| `doctor_flows.py` | 42 | Vai trò bác sĩ (lỗi BS-01…BS-13): ẩn tên khi chưa đồng ý, tạo mã mới không cắt bác sĩ, chống gửi trùng ghi chú, ghi chú được duyệt mang tên bác sĩ, danh sách phiên/ghi chú của bác sĩ, lý do đóng phiên, admin thu hồi/duyệt lại, thông báo lỗi tiếng Việt |
 | `edge.py` | 19–20 | Tấn công và trường hợp biên: tiếng Việt dài, quét QR đồng thời, chuỗi nhật ký khi ghi đồng thời, dò email, khóa tài khoản, OTP brute-force, tài khoản bị vô hiệu, endpoint ẩn, giới hạn tần suất |
 
 Cách chạy: xem **Bước 8** trong [docs/HUONG_DAN_CAI_DAT.md](../../docs/HUONG_DAN_CAI_DAT.md).
@@ -17,4 +18,4 @@ Biến môi trường:
 
 Chỉ chạy trên máy chủ **local với dữ liệu sạch** (xóa `backend/data` trước). Script cố ý nhập sai mật khẩu và khóa tài khoản thử nghiệm.
 
-Kết quả mong đợi trên bản đã vá: `flows.py` 73/73, `edge.py` 18/19. Ca `EDGE-DEVICE-SPOOF` là giới hạn đã biết: thông tin thiết bị trong nhật ký do app tự khai.
+Kết quả mong đợi trên bản đã vá: `flows.py` 73/73, `doctor_flows.py` 42/42, `edge.py` 18/19. Chạy `doctor_flows.py` trên dữ liệu sạch riêng (xóa `backend/data` rồi khởi động lại máy chủ), vì nó cần bác sĩ `nguyen.hai.an` còn ở trạng thái chờ duyệt. Ca `EDGE-DEVICE-SPOOF` là giới hạn đã biết: thông tin thiết bị trong nhật ký do app tự khai.

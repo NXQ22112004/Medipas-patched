@@ -58,6 +58,18 @@ public class ShareController {
         return shares.activeForDoctor(requestUser.current());
     }
 
+    /** Doctor: waiting, active and recently closed sessions (last 24 h). */
+    @GetMapping("/doctor")
+    public List<ApiDtos.ShareView> doctorSessions() {
+        return shares.doctorSessions(requestUser.current());
+    }
+
+    /** Doctor: own notes and whether the patient approved them. */
+    @GetMapping("/notes/mine")
+    public List<ApiDtos.NoteView> myNotes() {
+        return shares.doctorNotes(requestUser.current());
+    }
+
     @PostMapping("/{shareId}/decision")
     public ApiDtos.DecisionResponse decide(
         @PathVariable String shareId,

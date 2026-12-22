@@ -83,6 +83,8 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
 import vn.medipass.app.data.DemoAppState
+import vn.medipass.app.data.DoctorSessions
+import androidx.lifecycle.viewmodel.compose.viewModel
 import vn.medipass.app.data.ShareSession
 import vn.medipass.app.data.ShareStatus
 import vn.medipass.app.data.timeLeft
@@ -133,10 +135,10 @@ fun MediPassApp(
   onUnlock: (String, () -> Unit) -> Unit = onStepUp,
   deviceIntegrity: DeviceIntegrityState = DeviceIntegrityState(checked = true)
 ) {
-  val context = LocalContext.current
-  val coroutineScope = rememberCoroutineScope()
   val lifecycle = LocalLifecycleOwner.current.lifecycle
-  val state = remember(context) { DemoAppState(context, coroutineScope) }
+  // Held by a ViewModel so rotation does not wipe the session state (BS-03).
+  val appViewModel: MediPassViewModel = viewModel()
+  val state = appViewModel.state
   val role = UserRole.entries.firstOrNull { it.apiRole == state.authRole } ?: UserRole.PATIENT
   var destination by rememberSaveable { mutableStateOf("Tổng quan") }
   var roleMenu by remember { mutableStateOf(false) }
@@ -188,7 +190,7 @@ fun MediPassApp(
 
   val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
     result.contents?.let { code ->
-      state.requestAccess(code.removePrefix("medipass:"))
+      state.requestAccess(code)
     }
   }
 
@@ -419,13 +421,14 @@ private fun PatientContent(
         ShareStatus.QR_READY -> ShareQrScreen(current, clock, state, onDestination)
         ShareStatus.WAITING_FOR_PATIENT -> PendingApprovalScreen(current, state, onStepUp)
         ShareStatus.ACTIVE -> ActiveShareScreen(current, state, clock)
-        ShareStatus.REVOKED, ShareStatus.EXPIRED, ShareStatus.QR_EXPIRED -> ShareClosedScreen(current) {
+        ShareStatus.REVOKED, ShareStatus.EXPIRED, ShareStatus.QR_EXPIRED -> ShareClosedScreen(current, header = { OtherActiveSharesCard(state, clock) }) {
           state.startNewShare()
           onDestination("Chia sẻ")
         }
         null -> ShareSetupScreen(
           canCreateShare = shareBlockMessage == null,
-          blockedMessage = shareBlockMessage
+          blockedMessage = shareBlockMessage,
+          header = { OtherActiveSharesCard(state, clock) }
         ) { scopes, minutes, allowNotes ->
           if (shareBlockMessage == null) {
             onStepUp("Xác nhận tạo mã QR") { state.createShare(scopes, minutes, allowNotes) }
@@ -452,8 +455,8 @@ private fun DoctorContent(
   when (destination) {
     "Quét QR" -> DoctorScanScreen(state, onScan)
     "Đang xem" -> DoctorRecordScreen(state, clock)
-    "Ghi chú" -> DoctorNotesScreen(state)
-    else -> DoctorHome(state, onDestination, onScan)
+    "Ghi chú" -> DoctorNotesScreen(state, clock)
+    else -> DoctorHome(state, clock, onDestination)
   }
 }
 
@@ -574,13 +577,14 @@ private fun PatientHome(
       }
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Pill("${state.patientRecords.size} HỒ SƠ", color = Color(0xFFB4F0DF), background = Color(0xFF2C5D55))
-        Pill(if (state.share?.status == ShareStatus.ACTIVE) "ĐANG CHIA SẺ" else "KHÔNG CHIA SẺ", color = Color(0xFFD1E8E2), background = Color(0xFF2C5D55))
+        Pill(if (state.share?.status == ShareStatus.ACTIVE || state.patientActiveShares.isNotEmpty()) "ĐANG CHIA SẺ" else "KHÔNG CHIA SẺ", color = Color(0xFFD1E8E2), background = Color(0xFF2C5D55))
       }
       PrimaryAction("＋  Chia sẻ hồ sơ an toàn") { onDestination("Chia sẻ") }
     }
 
     if (state.accessRequest) AccessRequestCard(state, onStepUp)
     state.pendingNote?.let { PendingNoteCard(it, state) }
+    OtherActiveSharesCard(state, System.currentTimeMillis())
 
     SectionTitle("Tình trạng lưu trữ", "Xem hồ sơ") { onDestination("Hồ sơ") }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -690,6 +694,7 @@ private fun PendingNoteCard(note: String, state: DemoAppState) {
 private fun ShareSetupScreen(
   canCreateShare: Boolean = true,
   blockedMessage: String? = null,
+  header: @Composable ColumnScope.() -> Unit = {},
   onCreate: (List<String>, Int, Boolean) -> Unit
 ) {
   val options = listOf(
@@ -705,6 +710,7 @@ private fun ShareSetupScreen(
 
   Page {
     PageTitle("CHIA SẺ CÓ KIỂM SOÁT", "Bạn muốn chia sẻ gì?", "Bác sĩ chỉ nhận được đúng những mục bạn chọn.")
+    header()
     SoftCard {
       SectionTitle("Chọn nội dung hồ sơ")
       options.forEach { (label, _) ->
@@ -796,6 +802,15 @@ private fun ShareQrScreen(session: ShareSession, clock: Long, state: DemoAppStat
       Text("Thời hạn sau khi bạn chấp thuận: " + durationLabel(session.durationMinutes), color = ink, fontSize = 12.sp)
       Text(if (session.allowNotes) "Bác sĩ có thể gửi ghi chú để bạn duyệt." else "Chỉ xem, không thêm ghi chú.", color = mutedInk, fontSize = 11.sp)
     }
+    if (BuildConfig.DEBUG) {
+      // Debug builds only: lets a demo run on an emulator or a single phone, where the camera cannot scan (BS-02).
+      val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+      SecondaryAction("Sao chép mã (bản debug)") {
+        clipboard.setText(androidx.compose.ui.text.AnnotatedString(session.token.orEmpty()))
+        state.notify("Đã sao chép mã · bác sĩ dán vào ô “Nhập mã thủ công”")
+      }
+    }
+    OtherActiveSharesCard(state, clock)
     SecondaryAction("Hủy mã QR") { state.revokeShare(); onDestination("Chia sẻ") }
   }
 }
@@ -830,6 +845,7 @@ private fun ActiveShareScreen(session: ShareSession, state: DemoAppState, clock:
       session.scopes.forEach { Pill(it) }
       Text(if (session.allowNotes) "Có thể gửi ghi chú, cần bạn duyệt." else "Quyền chỉ xem.", color = mutedInk, fontSize = 12.sp)
     }
+    OtherActiveSharesCard(state, clock)
     SoftCard(color = Color(0xFFFFF1EE)) {
       Text("Bạn vẫn toàn quyền kiểm soát", color = ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
       Text("Thu hồi sẽ khóa các yêu cầu tiếp theo ngay lập tức.", color = mutedInk, fontSize = 12.sp)
@@ -843,8 +859,30 @@ private fun ActiveShareScreen(session: ShareSession, state: DemoAppState, clock:
   }
 }
 
+/**
+ * Patient: every doctor who can still read the records. Creating a new QR no longer cuts off a doctor who is
+ * already reading (BS-04), so each open session must stay visible here with its own "Thu hồi" button.
+ */
 @Composable
-private fun ShareClosedScreen(session: ShareSession, onNewSession: () -> Unit) {
+private fun OtherActiveSharesCard(state: DemoAppState, clock: Long) {
+  val open = state.patientActiveShares.filter { (it.expiresAt ?: 0L) > clock }
+  if (open.isEmpty()) return
+  SoftCard(color = Color(0xFFFFF1EE)) {
+    SectionTitle("Bác sĩ khác đang xem hồ sơ của bạn")
+    open.forEach { session ->
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+          Text(session.doctorName.ifBlank { "Bác sĩ" }, color = ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+          Text(session.scopes.size.toString() + " mục · còn " + timeLeft(session.expiresAt), color = mutedInk, fontSize = 11.sp)
+        }
+        TextButton(onClick = { state.revokeShareById(session.id) }) { Text("Thu hồi", color = red) }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ShareClosedScreen(session: ShareSession, header: @Composable ColumnScope.() -> Unit = {}, onNewSession: () -> Unit) {
   val title = when (session.status) {
     ShareStatus.REVOKED -> "Bạn đã đóng phiên"
     ShareStatus.EXPIRED -> "Phiên đã hết hạn"
@@ -852,6 +890,7 @@ private fun ShareClosedScreen(session: ShareSession, onNewSession: () -> Unit) {
   }
   Page {
     PageTitle("PHIÊN ĐÃ ĐÓNG", title, "Bác sĩ không thể tiếp tục truy cập qua mã này.")
+    header()
     SoftCard(color = softTeal) {
       Text("✓", color = teal, fontSize = 30.sp, fontWeight = FontWeight.Bold)
       Text("Quyền xem đã được gỡ khỏi phiên chia sẻ.", color = ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -1031,26 +1070,47 @@ private fun SettingRow(title: String, detail: String) {
   }
 }
 
+private fun formatDay(epochMs: Long): String =
+  java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.forLanguageTag("vi")).format(java.util.Date(epochMs))
+
+private fun formatTime(epochMs: Long): String =
+  java.text.SimpleDateFormat("HH:mm · dd/MM", java.util.Locale.forLanguageTag("vi")).format(java.util.Date(epochMs))
+
 @Composable
-private fun DoctorHome(state: DemoAppState, onDestination: (String) -> Unit, onScan: () -> Unit) {
+private fun DoctorHome(state: DemoAppState, clock: Long, onDestination: (String) -> Unit) {
+  val active = DoctorSessions.active(state.doctorSessions, clock)
+  val waiting = DoctorSessions.waiting(state.doctorSessions)
   Page {
     PageTitle("KHÔNG GIAN BÁC SĨ", "Chào bác sĩ", "Truy cập hồ sơ khi bệnh nhân cấp quyền.")
     SoftCard(color = ink) {
-      Pill(if (state.doctorApproved) "TÀI KHOẢN ĐÃ DUYỆT" else "TÀI KHOẢN DEMO", color = Color(0xFFB4F0DF), background = Color(0xFF305752))
+      Pill("TÀI KHOẢN ĐÃ DUYỆT", color = Color(0xFFB4F0DF), background = Color(0xFF305752))
       Text(state.userName, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
       Text(state.userOrganization ?: "Tài khoản bác sĩ", color = Color(0xFFC3D5D1), fontSize = 12.sp)
-      PrimaryAction("⌗  Quét mã chia sẻ") { onDestination("Quét QR") }
+      PrimaryAction("⌗  Quét hoặc nhập mã chia sẻ") { onDestination("Quét QR") }
     }
-    if (state.share?.status == ShareStatus.ACTIVE) {
-      SoftCard(color = softTeal) {
-        SectionTitle("Phiên được cấp quyền")
-        Text((state.share?.patientName ?: "Bệnh nhân") + " · " + state.share?.scopes?.size + " phạm vi được chia sẻ", color = ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-        SecondaryAction("Mở hồ sơ bệnh nhân") { onDestination("Đang xem") }
+    if (waiting.isNotEmpty()) {
+      SoftCard(color = softAmber) {
+        SectionTitle("Đang chờ bệnh nhân xác nhận")
+        waiting.forEach { session ->
+          Text("Yêu cầu lúc " + formatTime(session.createdAt) + " · " + session.scopes.size + " mục", color = ink, fontSize = 12.sp)
+        }
+        Text("Tên bệnh nhân sẽ hiện sau khi họ đồng ý trên điện thoại của mình.", color = mutedInk, fontSize = 11.sp)
+      }
+    }
+    if (active.isEmpty()) {
+      SoftCard {
+        SectionTitle("Chưa có bệnh nhân nào đang cấp quyền")
+        Text("Quét mã QR của bệnh nhân. Bạn chỉ xem được dữ liệu sau khi bệnh nhân xác nhận.", color = mutedInk, fontSize = 12.sp, lineHeight = 18.sp)
       }
     } else {
-      SoftCard {
-        SectionTitle("Chưa có phiên đang mở")
-        Text("Quét mã QR của bệnh nhân. Bạn chỉ xem được dữ liệu sau khi bệnh nhân xác nhận.", color = mutedInk, fontSize = 12.sp, lineHeight = 18.sp)
+      SoftCard(color = softTeal) {
+        SectionTitle("Bệnh nhân đang cấp quyền (" + active.size + ")")
+        active.forEach { session ->
+          DoctorPatientRow(session, clock, selected = session.id == state.selectedShareId) {
+            state.selectDoctorShare(session.id)
+            onDestination("Đang xem")
+          }
+        }
       }
     }
     SoftCard {
@@ -1062,76 +1122,178 @@ private fun DoctorHome(state: DemoAppState, onDestination: (String) -> Unit, onS
 }
 
 @Composable
+private fun DoctorPatientRow(session: ShareSession, clock: Long, selected: Boolean, onOpen: () -> Unit) {
+  Row(
+    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+      .background(if (selected) Color.White else Color.Transparent)
+      .clickable(onClick = onOpen).padding(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp)
+  ) {
+    Column(Modifier.weight(1f)) {
+      Text(DoctorSessions.patientLabel(session), color = ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+      Text(
+        session.scopes.size.toString() + " mục · " + (if (session.allowNotes) "được gửi ghi chú" else "chỉ xem") + " · còn " + timeLeft(session.expiresAt),
+        color = mutedInk, fontSize = 11.sp
+      )
+    }
+    Text(if (selected) "ĐANG MỞ" else "Mở ›", color = teal, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+  }
+}
+
+@Composable
 private fun DoctorScanScreen(state: DemoAppState, onScan: () -> Unit) {
+  var manualCode by rememberSaveable { mutableStateOf("") }
+  val waiting = DoctorSessions.waiting(state.doctorSessions)
   Page {
     PageTitle("YÊU CẦU QUYỀN TRUY CẬP", "Quét mã bệnh nhân", "Chỉ mã hợp lệ, chưa dùng và còn hạn mới được nhận.")
     SoftCard(color = softTeal) {
-      Box(Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFFD5EAE5)), contentAlignment = Alignment.Center) {
+      Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFFD5EAE5)), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("⌗", color = teal, fontSize = 55.sp)
+          Text("⌗", color = teal, fontSize = 50.sp)
           Text("Đưa mã QR vào khung quét", color = ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
       }
-      PrimaryAction("Mở camera quét QR", onClick = onScan)
+      PrimaryAction("Mở camera quét QR", enabled = !state.claiming, onClick = onScan)
       Text("Mã được dùng một lần. Máy bệnh nhân sẽ hiển thị tên bác sĩ trước khi cấp quyền.", color = mutedInk, fontSize = 11.sp, lineHeight = 16.sp)
     }
     SoftCard {
+      SectionTitle("Nhập mã thủ công")
+      Text("Dùng khi camera không quét được (ví dụ trên máy ảo). Dán mã bệnh nhân đã sao chép.", color = mutedInk, fontSize = 11.sp, lineHeight = 16.sp)
+      OutlinedTextField(
+        value = manualCode,
+        onValueChange = { manualCode = it.take(120) },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("Mã chia sẻ") },
+        singleLine = true
+      )
+      PrimaryAction(
+        if (state.claiming) "Đang gửi…" else "Gửi mã",
+        enabled = !state.claiming && DoctorSessions.normalizeToken(manualCode) != null
+      ) {
+        state.requestAccess(manualCode) { sent -> if (sent) manualCode = "" }
+      }
     }
-    if (state.accessRequest) Pill("YÊU CẦU ĐÃ GỬI · CHỜ BỆNH NHÂN")
+    if (waiting.isNotEmpty()) Pill("ĐANG CHỜ " + waiting.size + " BỆNH NHÂN XÁC NHẬN")
   }
 }
 
 @Composable
 private fun DoctorRecordScreen(state: DemoAppState, clock: Long) {
-  val session = state.share
+  val active = DoctorSessions.active(state.doctorSessions, clock)
+  val session = active.firstOrNull { it.id == state.selectedShareId }
   Page {
-    PageTitle("HỒ SƠ ĐƯỢC CHIA SẺ", session?.patientName?.ifBlank { "Bệnh nhân" } ?: "Bệnh nhân", "Dữ liệu tải từ máy chủ trong phạm vi phiên đang có hiệu lực.")
-    if (session?.status != ShareStatus.ACTIVE) {
+    PageTitle(
+      "HỒ SƠ ĐƯỢC CHIA SẺ",
+      session?.let { DoctorSessions.patientLabel(it) } ?: "Chọn bệnh nhân",
+      "Dữ liệu tải từ máy chủ trong phạm vi phiên đang có hiệu lực."
+    )
+    if (active.isEmpty()) {
       SoftCard(color = softAmber) {
-        Text("Phiên không còn hiệu lực", color = ink, fontWeight = FontWeight.Bold)
-        Text("Máy chủ không còn cho phép đọc hồ sơ trong phiên này.", color = mutedInk, fontSize = 12.sp)
+        Text("Chưa có phiên nào còn hiệu lực", color = ink, fontWeight = FontWeight.Bold)
+        Text("Khi bệnh nhân đồng ý, tên họ sẽ hiện ở đây. Phiên đã hết giờ hoặc bị thu hồi thì không xem được nữa.", color = mutedInk, fontSize = 12.sp)
       }
-    } else {
-      SoftCard(color = Color(0xFFF1F6F5)) {
-        Pill("WATERMARK · " + state.activeDoctor + " · " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(clock)))
-        Text("PHIÊN " + session.id.take(8).uppercase(), color = mutedInk, fontSize = 9.sp, letterSpacing = 1.sp)
-        Text("Quyền còn " + timeLeft(session.expiresAt), color = ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+      state.doctorSessions.firstOrNull { it.status != ShareStatus.WAITING_FOR_PATIENT }?.let { last ->
+        SoftCard { SettingRow("Phiên gần nhất", DoctorSessions.patientLabel(last) + " · " + DoctorSessions.statusLabel(last)) }
       }
-      TextButton(onClick = { state.refreshDoctorRecords() }) { Text("Tải lại hồ sơ") }
-      if (state.doctorRecords.isEmpty()) {
-        SoftCard { Text("Không có hồ sơ thuộc phạm vi đã cấp quyền.", color = mutedInk, fontSize = 12.sp) }
-      }
-      state.doctorRecords.forEach { record ->
-        SoftCard {
-          Text(record.scope, color = teal, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-          Text(record.title, color = ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-          Text(record.content, color = mutedInk, fontSize = 12.sp, lineHeight = 18.sp)
+      return@Page
+    }
+    if (active.size > 1 || session == null) {
+      SoftCard(color = softTeal) {
+        SectionTitle(if (session == null) "Chọn bệnh nhân để xem" else "Đổi bệnh nhân")
+        active.forEach { item ->
+          DoctorPatientRow(item, clock, selected = item.id == state.selectedShareId) { state.selectDoctorShare(item.id) }
         }
       }
-      if (!session.allowNotes) Pill("CHỈ XEM · KHÔNG THỂ THÊM GHI CHÚ", color = amber, background = softAmber)
     }
+    if (session == null) return@Page
+    SoftCard(color = Color(0xFFF1F6F5)) {
+      Pill("WATERMARK · " + state.activeDoctor + " · " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(clock)))
+      Text("PHIÊN " + session.id.take(8).uppercase(), color = mutedInk, fontSize = 9.sp, letterSpacing = 1.sp)
+      Text("Quyền còn " + timeLeft(session.expiresAt), color = ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+      Text("Phạm vi: " + session.scopes.joinToString(", "), color = mutedInk, fontSize = 11.sp)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      TextButton(onClick = { state.refreshDoctorRecords() }) { Text("Tải lại hồ sơ") }
+      Text("để thấy mục bệnh nhân vừa thêm", color = mutedInk, fontSize = 11.sp)
+    }
+    val records = if (state.recordsShareId == session.id) state.doctorRecords else emptyList()
+    if (state.recordsShareId != session.id) {
+      SoftCard { Text("Đang tải hồ sơ…", color = mutedInk, fontSize = 12.sp) }
+    } else if (records.isEmpty()) {
+      SoftCard { Text("Không có hồ sơ thuộc phạm vi đã cấp quyền.", color = mutedInk, fontSize = 12.sp) }
+    }
+    records.forEach { record ->
+      SoftCard {
+        Text(record.scope, color = teal, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text(record.title, color = ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        record.diagnosis?.takeIf { it.isNotBlank() }?.let {
+          Text("Chẩn đoán: $it", color = ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Text(record.content, color = mutedInk, fontSize = 12.sp, lineHeight = 18.sp)
+        record.facility?.takeIf { it.isNotBlank() }?.let { Text("Cơ sở: $it", color = mutedInk, fontSize = 11.sp) }
+        record.clinician?.takeIf { it.isNotBlank() }?.let { Text("Bác sĩ: $it", color = mutedInk, fontSize = 11.sp) }
+        record.visitDate?.let { Text("Ngày khám: " + formatDay(it), color = mutedInk, fontSize = 11.sp) }
+        Text("Ghi nhận: " + formatDay(record.recordedAt), color = mutedInk, fontSize = 10.sp)
+      }
+    }
+    if (!session.allowNotes) Pill("CHỈ XEM · KHÔNG THỂ THÊM GHI CHÚ", color = amber, background = softAmber)
   }
 }
 
 @Composable
-private fun DoctorNotesScreen(state: DemoAppState) {
+private fun DoctorNotesScreen(state: DemoAppState, clock: Long) {
   var note by rememberSaveable { mutableStateOf("") }
+  var targetId by rememberSaveable { mutableStateOf<String?>(null) }
+  val writable = DoctorSessions.active(state.doctorSessions, clock).filter { it.allowNotes }
+  // Never guess the recipient when several patients are open: the doctor picks one (BS-01).
+  val target = writable.firstOrNull { it.id == targetId }
+    ?: writable.firstOrNull { it.id == state.selectedShareId }
+    ?: writable.singleOrNull()
+  val problem = DoctorSessions.noteProblem(note, target, clock)
   Page {
     PageTitle("GHI CHÚ KHÁM", "Gửi nội dung cho bệnh nhân", "Ghi chú chỉ vào hồ sơ sau khi bệnh nhân duyệt.")
     SoftCard {
+      if (writable.isEmpty()) {
+        Text("Không có bệnh nhân nào cho phép gửi ghi chú lúc này.", color = mutedInk, fontSize = 12.sp)
+      } else {
+        Text("Gửi cho", color = mutedInk, fontSize = 11.sp)
+        writable.forEach { session ->
+          FilterChip(
+            selected = session.id == target?.id,
+            onClick = { targetId = session.id },
+            label = { Text(DoctorSessions.patientLabel(session) + " · còn " + timeLeft(session.expiresAt), fontSize = 11.sp) }
+          )
+        }
+      }
       OutlinedTextField(
         value = note,
-        onValueChange = { note = it },
+        onValueChange = { note = it.take(DoctorSessions.NOTE_MAX_LENGTH) },
         modifier = Modifier.fillMaxWidth().height(140.dp),
-        label = { Text("Ghi chú hoặc đơn thuốc") }
+        enabled = !state.noteSending,
+        label = { Text("Ghi chú hoặc đơn thuốc") },
+        supportingText = { Text(note.length.toString() + "/" + DoctorSessions.NOTE_MAX_LENGTH) }
       )
-      PrimaryAction("Gửi để bệnh nhân duyệt") { state.addDoctorNote(note) }
-      Text("Chỉ hoạt động trong phiên có quyền “xem và thêm ghi chú”.", color = mutedInk, fontSize = 11.sp)
+      PrimaryAction(
+        when {
+          state.noteSending -> "Đang gửi…"
+          target != null -> "Gửi cho " + DoctorSessions.patientLabel(target)
+          else -> "Gửi để bệnh nhân duyệt"
+        },
+        enabled = problem == null && !state.noteSending
+      ) {
+        state.addDoctorNote(target?.id, note) { note = "" }
+      }
+      if (problem != null && note.isNotEmpty()) Text(problem, color = amber, fontSize = 11.sp)
     }
-    state.doctorNoteStatus?.let { status ->
-      SoftCard(color = softTeal) {
-        Text("Trạng thái ghi chú: $status", color = teal, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        Text("Trạng thái được trả về từ máy chủ. Bệnh nhân sẽ duyệt trước khi ghi vào hồ sơ.", color = mutedInk, fontSize = 11.sp)
+    if (state.myNotes.isNotEmpty()) {
+      SectionTitle("Ghi chú đã gửi")
+      state.myNotes.take(20).forEach { item ->
+        SoftCard(color = when (item.status) { "APPROVED" -> softTeal; "REJECTED" -> softRed; else -> softAmber }) {
+          Text(DoctorSessions.noteStatusLabel(item.status), color = ink, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+          Text((item.patientName.ifBlank { "Bệnh nhân" }) + " · " + formatTime(item.createdAt), color = mutedInk, fontSize = 11.sp)
+          Text(item.content, color = ink, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 4)
+        }
       }
     }
   }
@@ -1181,11 +1343,18 @@ private fun AdminHome(state: DemoAppState, onStepUp: (String, () -> Unit) -> Uni
 @Composable
 private fun DoctorReviewScreen(state: DemoAppState, onStepUp: (String, () -> Unit) -> Unit) {
   Page {
-    PageTitle("XÁC MINH BÁC SĨ", "Tài khoản chờ duyệt", "Danh sách và quyết định duyệt được lưu ở máy chủ.")
-    if (state.pendingDoctors.isEmpty()) {
-      SoftCard { Text("Không có tài khoản bác sĩ chờ duyệt.", color = mutedInk, fontSize = 13.sp) }
+    PageTitle("XÁC MINH BÁC SĨ", "Tài khoản bác sĩ", "Duyệt, từ chối, duyệt lại hoặc thu hồi. Quyết định được lưu ở máy chủ.")
+    if (state.doctorAccounts.isEmpty()) {
+      SoftCard { Text("Chưa có tài khoản bác sĩ.", color = mutedInk, fontSize = 13.sp) }
     }
-    state.pendingDoctors.forEach { doctor ->
+    // Pending first, then active, then disabled, so the work to do is on top (BS-09).
+    val order = mapOf("PENDING" to 0, "APPROVED" to 1, "DISABLED" to 2)
+    state.doctorAccounts.sortedBy { order[it.status] ?: 3 }.forEach { doctor ->
+      val (label, color, background) = when (doctor.status) {
+        "APPROVED" -> Triple("ĐANG HOẠT ĐỘNG", teal, softTeal)
+        "DISABLED" -> Triple("ĐÃ TỪ CHỐI / THU HỒI", red, softRed)
+        else -> Triple("CHỜ DUYỆT", amber, softAmber)
+      }
       SoftCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
           Box(Modifier.size(44.dp).clip(CircleShape).background(softTeal), contentAlignment = Alignment.Center) {
@@ -1194,24 +1363,35 @@ private fun DoctorReviewScreen(state: DemoAppState, onStepUp: (String, () -> Uni
           Column {
             Text(doctor.displayName, color = ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Text(doctor.email, color = mutedInk, fontSize = 11.sp)
-            doctor.organization?.let { Text(it, color = mutedInk, fontSize = 11.sp) }
-            Pill("CHỜ DUYỆT")
+            Text(doctor.organization?.takeIf { it.isNotBlank() } ?: "Chưa khai báo cơ sở công tác", color = mutedInk, fontSize = 11.sp)
+            Pill(label, color = color, background = background)
           }
         }
-        Text("Tài khoản admin chỉ quản lý trạng thái bác sĩ, không có quyền xem hồ sơ bệnh nhân.", color = mutedInk, fontSize = 11.sp, lineHeight = 16.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(
-            onClick = { onStepUp("Từ chối tài khoản bác sĩ") { state.approveDoctor(doctor.id, false) } },
-            modifier = Modifier.weight(1f).height(48.dp)
-          ) { Text("Từ chối", color = red) }
-          Button(
-            onClick = { onStepUp("Duyệt tài khoản bác sĩ") { state.approveDoctor(doctor.id, true) } },
-            modifier = Modifier.weight(1f).height(48.dp),
+        when (doctor.status) {
+          "APPROVED" -> OutlinedButton(
+            onClick = { onStepUp("Thu hồi quyền bác sĩ") { state.approveDoctor(doctor.id, false) } },
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+          ) { Text("Thu hồi quyền (đóng mọi phiên đang mở)", color = red) }
+          "DISABLED" -> Button(
+            onClick = { onStepUp("Duyệt lại tài khoản bác sĩ") { state.approveDoctor(doctor.id, true) } },
+            modifier = Modifier.fillMaxWidth().height(48.dp),
             colors = ButtonDefaults.buttonColors(containerColor = teal)
-          ) { Text("Duyệt") }
+          ) { Text("Duyệt lại") }
+          else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+              onClick = { onStepUp("Từ chối tài khoản bác sĩ") { state.approveDoctor(doctor.id, false) } },
+              modifier = Modifier.weight(1f).height(48.dp)
+            ) { Text("Từ chối", color = red) }
+            Button(
+              onClick = { onStepUp("Duyệt tài khoản bác sĩ") { state.approveDoctor(doctor.id, true) } },
+              modifier = Modifier.weight(1f).height(48.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = teal)
+            ) { Text("Duyệt") }
+          }
         }
       }
     }
+    Text("Tài khoản admin chỉ quản lý trạng thái bác sĩ, không có quyền xem hồ sơ bệnh nhân.", color = mutedInk, fontSize = 11.sp, lineHeight = 16.sp)
   }
 }
 

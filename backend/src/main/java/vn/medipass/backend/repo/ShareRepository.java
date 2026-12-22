@@ -16,5 +16,7 @@ public interface ShareRepository extends JpaRepository<ShareGrant, String> {
 
     List<ShareGrant> findByPatientIdOrderByCreatedAtEpochMsDesc(String patientId);
     List<ShareGrant> findByPatientIdAndStatusOrderByCreatedAtEpochMsDesc(String patientId, vn.medipass.backend.domain.ShareStatus status);
+    List<ShareGrant> findByDoctorIdAndCreatedAtEpochMsGreaterThanOrderByCreatedAtEpochMsDesc(String doctorId, long createdAfterEpochMs);
+    List<ShareGrant> findByDoctorIdAndStatusInOrderByCreatedAtEpochMsDesc(String doctorId, java.util.Collection<vn.medipass.backend.domain.ShareStatus> statuses);
     List<ShareGrant> findByDoctorIdAndStatusOrderByCreatedAtEpochMsDesc(String doctorId, vn.medipass.backend.domain.ShareStatus status);
 }

@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
 import vn.medipass.app.data.api.ApiProvider
 import vn.medipass.app.data.api.AuditDto
@@ -36,7 +38,20 @@ data class ShareSession(
   val status: ShareStatus = ShareStatus.QR_READY,
   val patientName: String = "",
   val doctorName: String = "",
-  val doctorOrganization: String = ""
+  val doctorOrganization: String = "",
+  /** Why the session ended: DECLINED, REVOKED_BY_PATIENT, EXPIRED, QR_CANCELLED, DOCTOR_DISABLED. */
+  val closeReason: String? = null
+)
+
+/** A note the doctor sent, with the patient's decision. */
+data class DoctorNoteItem(
+  val id: String,
+  val shareId: String,
+  val patientName: String,
+  val content: String,
+  val status: String,
+  val createdAt: Long,
+  val reviewedAt: Long?
 )
 
 enum class ShareStatus { QR_READY, WAITING_FOR_PATIENT, ACTIVE, REVOKED, EXPIRED, QR_EXPIRED }
@@ -90,7 +105,26 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     private set
   var pendingNote by mutableStateOf<String?>(null)
     private set
-  var doctorNoteStatus by mutableStateOf<String?>(null)
+  /** Doctor: sessions of the last 24 h (waiting, active, closed), newest first. Survives restarts via the server. */
+  var doctorSessions by mutableStateOf<List<ShareSession>>(emptyList())
+    private set
+  /** Doctor: the patient whose records are on screen. Never switched automatically while still readable. */
+  var selectedShareId by mutableStateOf<String?>(null)
+    private set
+  /** Doctor: which session [doctorRecords] belong to. */
+  var recordsShareId by mutableStateOf<String?>(null)
+    private set
+  var myNotes by mutableStateOf<List<DoctorNoteItem>>(emptyList())
+    private set
+  var noteSending by mutableStateOf(false)
+    private set
+  var claiming by mutableStateOf(false)
+    private set
+  /** Patient: other sessions that a doctor can still read, so they can be revoked one by one. */
+  var patientActiveShares by mutableStateOf<List<ShareSession>>(emptyList())
+    private set
+  /** Admin: every doctor account with its status. */
+  var doctorAccounts by mutableStateOf<List<DoctorReviewDto>>(emptyList())
     private set
   private var pendingNoteId by mutableStateOf<String?>(null)
   var pendingNoteDoctor by mutableStateOf("")
@@ -114,8 +148,11 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   var securityAlerts by mutableStateOf<List<SecurityAlertDto>>(emptyList())
     private set
   private var lastSyncAt = 0L
-  private var forceDoctorRecords = false
-  private var syncRunning = false
+  private var doctorSessionsLoaded = false
+  private var restoring = false
+  private var pendingClaimToken: String? = null
+  /** One sync or claim at a time, so a background sync cannot overwrite a claim that just finished (BS-13). */
+  private val syncMutex = Mutex()
 
   init {
     restoreSession()
@@ -184,9 +221,16 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         doctorApproved = false
         pendingNote = null
         pendingNoteId = null
-        doctorNoteStatus = null
         requestDoctor = ""
         activeDoctor = ""
+        doctorSessions = emptyList()
+        doctorSessionsLoaded = false
+        selectedShareId = null
+        recordsShareId = null
+        myNotes = emptyList()
+        patientActiveShares = emptyList()
+        doctorAccounts = emptyList()
+        pendingClaimToken = null
         share = null
         accessRequest = false
         auditEntries = emptyList()
@@ -203,6 +247,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
 
   private fun restoreSession() {
     if (tokenStore.read() == null) return
+    restoring = true
     scope.launch {
       loading = true
       try {
@@ -211,9 +256,16 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         loadRemoteData(quiet = true)
       } catch (_: Exception) {
         tokenStore.clear()
+        pendingClaimToken = null
         toast = "Phiên đăng nhập đã hết hạn · hãy đăng nhập lại"
       } finally {
         loading = false
+        restoring = false
+      }
+      // A QR scanned while the session was still being restored (e.g. the screen was recreated) is sent now (BS-03).
+      pendingClaimToken?.let { token ->
+        pendingClaimToken = null
+        if (authenticated) requestAccess(token)
       }
     }
   }
@@ -221,6 +273,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   private fun applyUser(user: vn.medipass.app.data.api.UserDto) {
     authRole = user.role
     userName = user.displayName
+    activeDoctor = user.displayName
     userEmail = user.email
     userOrganization = user.organization
     doctorApproved = user.doctorApproved
@@ -241,22 +294,68 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     }
   }
 
-  fun requestAccess(rawToken: String?) {
-    val token = rawToken?.removePrefix("medipass:")?.trim()
-    if (token.isNullOrBlank()) {
-      toast = "Mã QR trống hoặc không hợp lệ"
+  /** Doctor: sends a scanned or typed share code. Returns false when the code was not even sent. */
+  fun requestAccess(rawToken: String?, onDone: (Boolean) -> Unit = {}) {
+    val token = DoctorSessions.normalizeToken(rawToken)
+    if (token == null) {
+      toast = "Mã chia sẻ trống hoặc không hợp lệ"
+      onDone(false)
       return
     }
+    if (!authenticated && restoring) {
+      pendingClaimToken = token
+      toast = "Đang khôi phục phiên đăng nhập · mã sẽ được gửi ngay sau đó"
+      onDone(false)
+      return
+    }
+    if (claiming) return
+    claiming = true
     scope.launch {
+      var sent = false
       try {
         requireRole("DOCTOR")
-        val result = api.claim(TokenBody(token))
-        share = api.share(result.shareId).toSession()
-        accessRequest = true
-        toast = "Yêu cầu đã được máy chủ ghi nhận; chờ bệnh nhân xác nhận"
+        syncMutex.withLock {
+          val result = api.claim(TokenBody(token))
+          val claimed = api.share(result.shareId).toSession()
+          doctorSessions = listOf(claimed) + doctorSessions.filter { it.id != claimed.id }
+          doctorSessionsLoaded = true
+        }
+        sent = true
+        toast = "Đã gửi yêu cầu · chờ bệnh nhân xác nhận trên điện thoại của họ"
       } catch (error: Exception) {
-        toast = errorMessage(error, "Máy chủ từ chối mã QR")
+        toast = errorMessage(error, "Máy chủ từ chối mã chia sẻ")
+      } finally {
+        claiming = false
+        onDone(sent)
       }
+    }
+  }
+
+  /** Doctor: chooses which patient's records are on screen. */
+  fun selectDoctorShare(shareId: String) {
+    if (selectedShareId == shareId && recordsShareId == shareId) return
+    selectedShareId = shareId
+    doctorRecords = emptyList()
+    recordsShareId = null
+    scope.launch { loadSelectedRecords() }
+  }
+
+  /** Doctor: (re)loads the records of the selected patient, waiting for a running sync instead of skipping. */
+  private suspend fun loadSelectedRecords() {
+    val shareId = selectedShareId ?: return
+    try {
+      syncMutex.withLock {
+        val session = doctorSessions.firstOrNull { it.id == shareId }
+        if (session == null || !DoctorSessions.isReadable(session, System.currentTimeMillis())) {
+          doctorRecords = emptyList()
+          recordsShareId = null
+          return
+        }
+        doctorRecords = api.sharedRecords(shareId).map { it.toPatientRecord() }
+        recordsShareId = shareId
+      }
+    } catch (error: Exception) {
+      toast = errorMessage(error, "Không tải được hồ sơ bệnh nhân")
     }
   }
 
@@ -290,6 +389,20 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     }
   }
 
+  /** Patient: ends one specific session (there can be several doctors at once). */
+  fun revokeShareById(shareId: String) {
+    scope.launch {
+      try {
+        requireRole("PATIENT")
+        api.revokeShare(shareId)
+        toast = "Đã thu hồi quyền xem của bác sĩ"
+        loadRemoteData(quiet = true)
+      } catch (error: Exception) {
+        toast = errorMessage(error, "Không thể thu hồi phiên")
+      }
+    }
+  }
+
   fun revokeShare() {
     val current = share ?: return
     scope.launch {
@@ -305,19 +418,28 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     }
   }
 
-  fun addDoctorNote(note: String) {
-    val current = share
-    if (current == null || current.status != ShareStatus.ACTIVE || !current.allowNotes) {
-      toast = "Phiên hiện tại chỉ cho phép xem hoặc đã đóng"
+  /**
+   * Doctor: sends a note to one chosen session. The button is locked while sending and [onSent] clears the
+   * text box only after the server accepted it, so a slow network cannot create duplicates (BS-06).
+   */
+  fun addDoctorNote(shareId: String?, note: String, onSent: () -> Unit = {}) {
+    if (noteSending) return
+    val target = doctorSessions.firstOrNull { it.id == shareId }
+    DoctorSessions.noteProblem(note, target, System.currentTimeMillis())?.let {
+      toast = it
       return
     }
+    noteSending = true
     scope.launch {
       try {
-        val created = api.submitNote(current.id, NoteBody(note.trim()))
-        doctorNoteStatus = created.status
-        toast = "Ghi chú đã được lưu trên máy chủ, chờ bệnh nhân duyệt"
+        api.submitNote(target!!.id, NoteBody(note.trim()))
+        toast = "Đã gửi ghi chú cho " + DoctorSessions.patientLabel(target) + " · chờ bệnh nhân duyệt"
+        onSent()
+        myNotes = api.myNotes().map { it.toNoteItem() }
       } catch (error: Exception) {
         toast = errorMessage(error, "Không gửi được ghi chú")
+      } finally {
+        noteSending = false
       }
     }
   }
@@ -329,7 +451,6 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         api.reviewNote(noteId, NoteReviewBody(approved))
         pendingNote = null
         pendingNoteId = null
-        doctorNoteStatus = null
         toast = if (approved) "Ghi chú đã được duyệt và lưu vào hồ sơ" else "Đã từ chối ghi chú"
         loadRemoteData(quiet = true)
       } catch (error: Exception) {
@@ -380,8 +501,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   }
 
   fun refreshDoctorRecords() {
-    forceDoctorRecords = true
-    scope.launch { loadRemoteData(quiet = false) }
+    scope.launch { loadSelectedRecords() }
   }
 
   fun resolveToast() { toast = null }
@@ -393,14 +513,13 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   }
 
   fun tick(now: Long = System.currentTimeMillis()) {
-    if (!authenticated || syncRunning || now - lastSyncAt < 15_000L) return
+    if (!authenticated || syncMutex.isLocked || now - lastSyncAt < 15_000L) return
     lastSyncAt = now
     scope.launch { loadRemoteData(quiet = true) }
   }
 
   private suspend fun loadRemoteData(quiet: Boolean) {
-    if (!authenticated || syncRunning) return
-    syncRunning = true
+    if (!authenticated || !syncMutex.tryLock()) return
     try {
       when (authRole) {
         "PATIENT" -> {
@@ -408,6 +527,8 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
           val sessions = api.myShares()
           val latest = sessions.firstOrNull()
           share = latest?.toSession(previous?.takeIf { it.id == latest.id }?.token)
+          // With several doctors allowed at once, every readable session must stay visible and revocable.
+          patientActiveShares = sessions.drop(1).filter { it.status == "ACTIVE" }.map { it.toSession() }
           val pending = api.pendingShare()
           val pendingDto = if (pending.isSuccessful) pending.body() else null
           accessRequest = pendingDto != null
@@ -426,38 +547,31 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         }
         }
         "DOCTOR" -> {
-          val previous = share
-          val active = api.activeShares().firstOrNull()
-          if (active != null) {
-            share = active.toSession(previous?.takeIf { it.id == active.id }?.token)
-            activeDoctor = userName
-            accessRequest = false
-            // Each read is audited per record on the server, so do not re-read on every 15 s poll.
-            if (previous?.id != active.id || doctorRecords.isEmpty() || forceDoctorRecords) {
-              doctorRecords = api.sharedRecords(active.id).map { it.toPatientRecord() }
-              forceDoctorRecords = false
-            }
-          } else {
+          // The server keeps the doctor's waiting/active/closed sessions, so nothing is lost on rotation or restart (BS-03).
+          val sessions = api.doctorShares().map { it.toSession() }
+          val changes = if (doctorSessionsLoaded) DoctorSessions.transitions(doctorSessions, sessions) else emptyList()
+          doctorSessions = sessions
+          doctorSessionsLoaded = true
+          val now = System.currentTimeMillis()
+          val selected = DoctorSessions.chooseSelected(selectedShareId, sessions, now)
+          selectedShareId = selected
+          if (selected == null) {
             doctorRecords = emptyList()
-            val pending = previous?.takeIf { it.status == ShareStatus.WAITING_FOR_PATIENT }
-            if (pending != null) {
-              val refreshed = api.share(pending.id)
-              share = refreshed.toSession()
-              accessRequest = refreshed.status == "WAITING_FOR_PATIENT"
-              if (refreshed.status != "WAITING_FOR_PATIENT") {
-                toast = "Yêu cầu truy cập đã được bệnh nhân xử lý"
-              }
-            } else if (previous?.status == ShareStatus.ACTIVE) {
-              share = previous.copy(status = ShareStatus.EXPIRED)
-              accessRequest = false
-            }
+            recordsShareId = null
+          } else if (recordsShareId != selected) {
+            // Each read is audited per record on the server, so records are not re-read on every 15 s poll.
+            doctorRecords = api.sharedRecords(selected).map { it.toPatientRecord() }
+            recordsShareId = selected
           }
+          myNotes = api.myNotes().map { it.toNoteItem() }
+          if (changes.isNotEmpty()) toast = changes.joinToString("\n")
           if (authRole != "ADMIN") {
           auditEntries = api.myAudit().map { it.toAuditEntry() }
         }
         }
         "ADMIN" -> {
-          pendingDoctors = api.pendingDoctors()
+          doctorAccounts = api.allDoctors()
+          pendingDoctors = doctorAccounts.filter { it.status == "PENDING" || (it.status.isBlank() && !it.doctorApproved) }
           securityAlerts = api.alerts()
         }
       }
@@ -465,7 +579,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     } catch (error: Exception) {
       if (!quiet || (error as? HttpException)?.code() == 401) toast = errorMessage(error, "Không tải được dữ liệu máy chủ")
     } finally {
-      syncRunning = false
+      syncMutex.unlock()
     }
   }
 
@@ -516,7 +630,8 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
       status = visibleStatus,
       patientName = patientName,
       doctorName = doctorName,
-      doctorOrganization = doctorOrganization
+      doctorOrganization = doctorOrganization,
+      closeReason = closeReason
     )
   }
 
@@ -525,6 +640,9 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
 
   private fun HealthRecordDto.toPatientRecord() =
     PatientRecord(id, scope, title, content, recordedAtEpochMs, facility, clinician, diagnosis, visitDateEpochMs)
+
+  private fun vn.medipass.app.data.api.NoteDto.toNoteItem() =
+    DoctorNoteItem(id, shareId, patientName, content, status, createdAtEpochMs, reviewedAtEpochMs)
 
   private fun AuditDto.toAuditEntry() =
     AuditEntry(actor, action, detail, occurredAtEpochMs, hash, device, resourceId, deviceInfo)

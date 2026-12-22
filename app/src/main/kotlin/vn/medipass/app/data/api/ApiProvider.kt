@@ -15,6 +15,12 @@ import vn.medipass.app.BuildConfig
 object ApiProvider {
   @Volatile private var instance: MediPassApi? = null
 
+  /** End-to-end tests only: points a debug build at a local test server. Ignored in release builds. */
+  @Volatile var baseUrlOverrideForTests: String? = null
+
+  private val baseUrl: String
+    get() = baseUrlOverrideForTests?.takeIf { BuildConfig.DEBUG } ?: BuildConfig.API_BASE_URL
+
   fun get(context: Context): MediPassApi {
     return instance ?: synchronized(this) {
       instance ?: build(context.applicationContext).also { instance = it }
@@ -114,7 +120,7 @@ object ApiProvider {
 
   private fun retrofit(client: OkHttpClient): MediPassApi =
     Retrofit.Builder()
-      .baseUrl(BuildConfig.API_BASE_URL)
+      .baseUrl(baseUrl)
       .client(client)
       .addConverterFactory(GsonConverterFactory.create())
       .build()

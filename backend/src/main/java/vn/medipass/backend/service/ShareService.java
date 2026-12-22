@@ -32,6 +32,7 @@ public class ShareService {
         "Dị ứng", "Thuốc đang dùng", "Bệnh nền", "Xét nghiệm 3 tháng gần nhất", "Lần khám gần đây"
     );
     private static final Set<Integer> ALLOWED_DURATIONS = Set.of(15, 30, 120, 1440);
+    private static final long DOCTOR_HISTORY_MS = 24 * 60 * 60_000L;
 
     private final ShareRepository shares;
     private final AccountRepository accounts;
@@ -61,13 +62,14 @@ public class ShareService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phạm vi hoặc thời hạn không hợp lệ");
         }
         long now = System.currentTimeMillis();
+        // Only QR codes nobody has scanned yet are replaced. A doctor who is already waiting or already
+        // reading keeps the session; the patient ends it explicitly with "Thu hồi" (BS-04).
         for (ShareGrant previous : shares.findByPatientIdOrderByCreatedAtEpochMsDesc(patient.id())) {
-            if (previous.status == ShareStatus.QR_READY
-                || previous.status == ShareStatus.WAITING_FOR_PATIENT
-                || previous.status == ShareStatus.ACTIVE) {
+            if (previous.status == ShareStatus.QR_READY) {
                 previous.status = ShareStatus.REVOKED;
                 previous.closedAtEpochMs = now;
-                audit.record(patient.id(), patient.id(), "SHARE_SUPERSEDED", "Phiên cũ bị thu hồi khi bệnh nhân tạo phiên mới");
+                previous.closeReason = "QR_CANCELLED";
+                audit.record(patient.id(), patient.id(), "SHARE_SUPERSEDED", "Mã QR chưa quét bị hủy khi bệnh nhân tạo mã mới");
             }
         }
         shares.flush();
@@ -107,7 +109,9 @@ public class ShareService {
         if (!account.doctorApproved) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bác sĩ chưa được duyệt");
         }
-        ShareGrant grant = shares.findLockedByTokenHash(sha256(request.token().trim())).orElse(null);
+        String rawToken = request.token().trim();
+        if (rawToken.startsWith("medipass:")) rawToken = rawToken.substring("medipass:".length()).trim();
+        ShareGrant grant = shares.findLockedByTokenHash(sha256(rawToken)).orElse(null);
         long now = System.currentTimeMillis();
         if (grant == null || grant.status != ShareStatus.QR_READY || grant.qrExpiresAtEpochMs < now) {
             audit.record(doctor.id(), doctor.id(), "QR_REJECTED", "Mã QR không hợp lệ, đã dùng hoặc hết hạn");
@@ -141,14 +145,53 @@ public class ShareService {
         List<ShareGrant> found = shares.findByDoctorIdAndStatusOrderByCreatedAtEpochMsDesc(doctor.id(), ShareStatus.ACTIVE);
         long now = System.currentTimeMillis();
         for (ShareGrant grant : found) {
-            if (grant.accessExpiresAtEpochMs == null || grant.accessExpiresAtEpochMs < now) {
-                grant.status = ShareStatus.EXPIRED;
-                grant.closedAtEpochMs = now;
-                audit.record("system", grant.patientId, "SHARE_EXPIRED", "Phiên chia sẻ tự hết hạn");
-            }
+            expireIfDue(grant, now);
         }
         shares.saveAll(found);
-        return found.stream().filter(g -> g.status == ShareStatus.ACTIVE).map(this::view).toList();
+        return found.stream().filter(g -> g.status == ShareStatus.ACTIVE).map(g -> view(g, true)).toList();
+    }
+
+    /**
+     * Every session this doctor took part in during the last 24 hours, newest first: waiting, active and
+     * recently closed (with the reason). Lets the app restore "đang chờ bệnh nhân" after a restart and tell
+     * the doctor whether the patient approved, declined or revoked (BS-03, BS-10).
+     */
+    @Transactional
+    public List<ApiDtos.ShareView> doctorSessions(SessionUser doctor) {
+        requireRole(doctor, Role.DOCTOR);
+        long now = System.currentTimeMillis();
+        List<ShareGrant> found = shares.findByDoctorIdAndCreatedAtEpochMsGreaterThanOrderByCreatedAtEpochMsDesc(
+            doctor.id(), now - DOCTOR_HISTORY_MS);
+        for (ShareGrant grant : found) {
+            if (grant.status == ShareStatus.ACTIVE) expireIfDue(grant, now);
+        }
+        shares.saveAll(found);
+        return found.stream().limit(50).map(g -> view(g, true)).toList();
+    }
+
+    private void expireIfDue(ShareGrant grant, long now) {
+        if (grant.accessExpiresAtEpochMs == null || grant.accessExpiresAtEpochMs < now) {
+            grant.status = ShareStatus.EXPIRED;
+            grant.closedAtEpochMs = now;
+            grant.closeReason = "EXPIRED";
+            audit.record("system", grant.patientId, "SHARE_EXPIRED", "Phiên chia sẻ tự hết hạn");
+        }
+    }
+
+    /** Ends every open session of a doctor whose account the admin rejected or disabled (BS-09). */
+    @Transactional
+    public int closeAllForDoctor(String doctorId) {
+        List<ShareGrant> open = shares.findByDoctorIdAndStatusInOrderByCreatedAtEpochMsDesc(
+            doctorId, List.of(ShareStatus.WAITING_FOR_PATIENT, ShareStatus.ACTIVE));
+        long now = System.currentTimeMillis();
+        for (ShareGrant grant : open) {
+            grant.status = ShareStatus.REVOKED;
+            grant.closedAtEpochMs = now;
+            grant.closeReason = "DOCTOR_DISABLED";
+            audit.record("system", grant.patientId, "SHARE_REVOKED", "Phiên bị đóng vì tài khoản bác sĩ bị vô hiệu hóa");
+        }
+        shares.saveAll(open);
+        return open.size();
     }
 
     @Transactional
@@ -167,6 +210,7 @@ public class ShareService {
         } else {
             grant.status = ShareStatus.REVOKED;
             grant.closedAtEpochMs = now;
+            grant.closeReason = "DECLINED";
             audit.record(patient.id(), patient.id(), "SHARE_DECLINED", "Bệnh nhân từ chối yêu cầu truy cập");
         }
         shares.save(grant);
@@ -179,6 +223,7 @@ public class ShareService {
         ShareGrant grant = shares.findById(shareId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         requireOwner(patient, grant);
         if (grant.status == ShareStatus.ACTIVE || grant.status == ShareStatus.WAITING_FOR_PATIENT || grant.status == ShareStatus.QR_READY) {
+            grant.closeReason = grant.status == ShareStatus.QR_READY ? "QR_CANCELLED" : "REVOKED_BY_PATIENT";
             grant.status = ShareStatus.REVOKED;
             grant.closedAtEpochMs = System.currentTimeMillis();
             shares.save(grant);
@@ -192,6 +237,7 @@ public class ShareService {
         requireRole(doctor, Role.DOCTOR);
         ShareGrant grant = shares.findById(shareId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         requireDoctor(doctor, grant);
+        requireApprovedDoctor(doctor);
         ensureActive(grant);
         List<HealthRecord> found = records.findByPatientIdAndScopeInOrderByRecordedAtEpochMsDesc(grant.patientId, scopes(grant));
         for (HealthRecord record : found) {
@@ -215,18 +261,34 @@ public class ShareService {
         requireRole(doctor, Role.DOCTOR);
         ShareGrant grant = shares.findById(shareId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         requireDoctor(doctor, grant);
+        requireApprovedDoctor(doctor);
         ensureActive(grant);
         if (!grant.allowNotes) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Phiên chỉ cấp quyền xem");
+        String content = request.content().trim();
+        if (content.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nội dung ghi chú không được để trống");
+        // A double tap or a retry after a slow network must not create the same note twice (BS-06).
+        boolean duplicate = notes.findByShareIdAndDoctorIdAndStatus(grant.id, doctor.id(), "PENDING").stream()
+            .anyMatch(existing -> content.equals(existing.content));
+        if (duplicate) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ghi chú này đã được gửi và đang chờ bệnh nhân duyệt");
+        }
         DoctorNote note = new DoctorNote();
         note.id = UUID.randomUUID().toString();
         note.shareId = grant.id;
         note.patientId = grant.patientId;
         note.doctorId = doctor.id();
-        note.content = request.content().trim();
+        note.content = content;
         note.createdAtEpochMs = System.currentTimeMillis();
         notes.save(note);
         audit.record(doctor.id(), grant.patientId, "NOTE_SUBMITTED", "Bác sĩ gửi ghi chú chờ duyệt");
         return noteView(note);
+    }
+
+    /** The doctor's own notes with their review status, newest first (BS-06). */
+    @Transactional(readOnly = true)
+    public List<ApiDtos.NoteView> doctorNotes(SessionUser doctor) {
+        requireRole(doctor, Role.DOCTOR);
+        return notes.findTop50ByDoctorIdOrderByCreatedAtEpochMsDesc(doctor.id()).stream().map(this::noteView).toList();
     }
 
     @Transactional(readOnly = true)
@@ -254,6 +316,13 @@ public class ShareService {
             record.title = "Ghi chú bác sĩ";
             record.content = note.content;
             record.recordedAtEpochMs = note.reviewedAtEpochMs;
+            // Keep who wrote it and when, so the record still says which doctor it came from (BS-07).
+            Account author = accounts.findById(note.doctorId).orElse(null);
+            if (author != null) {
+                record.clinician = author.displayName;
+                record.facility = author.organization;
+            }
+            record.visitDateEpochMs = note.createdAtEpochMs;
             records.save(record);
         }
         audit.record(patient.id(), patient.id(), approved ? "NOTE_APPROVED" : "NOTE_REJECTED", "Bệnh nhân đã xử lý ghi chú bác sĩ");
@@ -264,7 +333,10 @@ public class ShareService {
     public ApiDtos.ShareView findView(String shareId, SessionUser user) {
         ShareGrant grant = shares.findById(shareId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         if (user.role() == Role.PATIENT) requireOwner(user, grant);
-        else if (user.role() == Role.DOCTOR) requireDoctor(user, grant);
+        else if (user.role() == Role.DOCTOR) {
+            requireDoctor(user, grant);
+            return view(grant, true);
+        }
         else throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         return view(grant);
     }
@@ -278,6 +350,7 @@ public class ShareService {
             } else if (grant.status == ShareStatus.ACTIVE && grant.accessExpiresAtEpochMs != null && grant.accessExpiresAtEpochMs < now) {
                 grant.status = ShareStatus.EXPIRED;
                 grant.closedAtEpochMs = now;
+                grant.closeReason = "EXPIRED";
                 audit.record("system", patientId, "SHARE_EXPIRED", "Phiên chia sẻ tự hết hạn");
             }
         }
@@ -289,6 +362,7 @@ public class ShareService {
         if (grant.accessExpiresAtEpochMs == null || grant.accessExpiresAtEpochMs < System.currentTimeMillis()) {
             grant.status = ShareStatus.EXPIRED;
             grant.closedAtEpochMs = System.currentTimeMillis();
+            grant.closeReason = "EXPIRED";
             shares.save(grant);
             audit.record("system", grant.patientId, "SHARE_EXPIRED", "Phiên chia sẻ tự hết hạn");
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Phiên đã hết hạn");
@@ -296,21 +370,31 @@ public class ShareService {
     }
 
     private ApiDtos.ShareView view(ShareGrant grant) {
+        return view(grant, false);
+    }
+
+    /** forDoctor: the patient's name is only revealed once the patient has approved the request (BS-12). */
+    private ApiDtos.ShareView view(ShareGrant grant, boolean forDoctor) {
         Account patient = accounts.findById(grant.patientId).orElse(null);
         Account doctor = grant.doctorId == null ? null : accounts.findById(grant.doctorId).orElse(null);
+        boolean patientApproved = grant.accessExpiresAtEpochMs != null;
+        String patientName = patient == null || (forDoctor && !patientApproved) ? "" : patient.displayName;
         return new ApiDtos.ShareView(
             grant.id, scopes(grant), grant.durationMinutes, grant.allowNotes,
             grant.createdAtEpochMs, grant.qrExpiresAtEpochMs, grant.accessExpiresAtEpochMs,
-            grant.status.name(), patient == null ? "" : patient.displayName,
-            doctor == null ? "" : doctor.displayName, doctor == null ? "" : doctor.organization
+            grant.status.name(), patientName,
+            doctor == null ? "" : doctor.displayName, doctor == null ? "" : doctor.organization,
+            grant.closeReason
         );
     }
 
     private ApiDtos.NoteView noteView(DoctorNote note) {
         Account doctor = accounts.findById(note.doctorId).orElse(null);
+        Account patient = accounts.findById(note.patientId).orElse(null);
         return new ApiDtos.NoteView(
             note.id, note.shareId, doctor == null ? "" : doctor.displayName,
-            note.content, note.status, note.createdAtEpochMs
+            note.content, note.status, note.createdAtEpochMs,
+            patient == null ? "" : patient.displayName, note.reviewedAtEpochMs
         );
     }
 
@@ -332,6 +416,13 @@ public class ShareService {
 
     private static void requireOwner(SessionUser user, ShareGrant grant) {
         if (!grant.patientId.equals(user.id())) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Không có quyền với phiên này");
+    }
+
+    private void requireApprovedDoctor(SessionUser doctor) {
+        Account account = accounts.findById(doctor.id()).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        if (!account.doctorApproved || !account.enabled) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Tài khoản bác sĩ không còn được duyệt");
+        }
     }
 
     private static void requireDoctor(SessionUser user, ShareGrant grant) {

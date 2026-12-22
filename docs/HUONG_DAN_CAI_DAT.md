@@ -276,6 +276,29 @@ Script đóng vai bệnh nhân, bác sĩ, admin và kẻ tấn công, gọi th�
 ### 8.3. Thử giới hạn tần suất đăng nhập
 Chạy máy chủ **không** đặt `MEDIPASS_AUTH_RATE_LIMIT` (mặc định 30 lần/phút/IP). Gửi hơn 30 yêu cầu đăng nhập trong 1 phút: từ lần thứ 31, máy chủ trả **429**.
 
+### 8.4. Kiểm thử API vai trò bác sĩ (42 ca)
+Xóa `backend\data`, khởi động lại máy chủ như bước 8.2, rồi:
+```powershell
+cd E:\code\Medipas-patched\tests\api
+python doctor_flows.py
+```
+Kết quả mong đợi: **42 / 42**.
+
+### 8.5. Kiểm thử giao diện app bác sĩ với máy chủ thật
+Bài `DoctorFlowE2ETest` mở app thật (chạy trên JVM bằng Robolectric, không cần máy ảo), đăng nhập bằng bác sĩ demo và bấm từng nút như người dùng: nhập mã tay, xoay màn hình, bệnh nhân đồng ý / thu hồi / từ chối, hai bệnh nhân cùng lúc, gửi ghi chú.
+
+1. Chạy máy chủ (bước 4, cổng 8081).
+2. Tạo một bệnh nhân thứ hai trên app (ví dụ `le.thi.hai@test.vn`, tên *Lê Thị Hai*).
+3. Chạy:
+   ```powershell
+   $env:MEDIPASS_E2E_BASE_URL="http://localhost:8081/"
+   $env:MEDIPASS_E2E_PATIENT2="le.thi.hai@test.vn:matkhau-cua-ban"
+   .\gradlew.bat :app:testDebugUnitTest
+   ```
+Không đặt hai biến này thì bài kiểm thử tự bỏ qua. Bài dùng kho khóa giả và không thử vân tay hay camera; những phần đó vẫn cần thử trên máy ảo hoặc điện thoại.
+
+> Bản **debug** không bật chặn chụp màn hình (`FLAG_SECURE`) để chiếu demo được, và màn hình mã QR có nút *Sao chép mã (bản debug)* để dán vào ô *Nhập mã thủ công* của bác sĩ trên máy ảo. Bản release vẫn chặn chụp màn hình và không có nút này.
+
 ---
 
 ## Bước 9. Danh sách kiểm tra các lỗi đã vá
@@ -301,7 +324,19 @@ Dùng bảng này để nhóm tự xác nhận từng lỗi đã được sửa.
 | A04 | Hộp thoại đăng ký tự đóng khi lỗi | Nhập sai OTP | Hộp thoại giữ nguyên, báo lỗi |
 | A05 | Hết phiên vẫn ở màn hình chính | Đăng xuất ở thiết bị khác / chờ refresh hết hạn | App về màn hình đăng nhập |
 | A06 | Nút nhạy cảm im lặng khi không có vân tay | Máy ảo chưa thêm vân tay → Tạo QR | Hiện thông báo hướng dẫn |
-
+| BS-01 | Bác sĩ chỉ thấy một bệnh nhân, dễ gửi ghi chú nhầm người | Hai bệnh nhân cùng chia sẻ cho một bác sĩ | Tab Đang xem có *Đổi bệnh nhân*; bệnh nhân thứ hai không chiếm màn hình; tab Ghi chú chọn rõ người nhận |
+| BS-02 | Không demo được trên máy ảo / khi chiếu màn hình | Bản debug: bệnh nhân bấm *Sao chép mã (bản debug)*, bác sĩ dán vào ô *Mã chia sẻ* | Gửi yêu cầu được; màn hình không đen. Bản release vẫn chặn chụp |
+| BS-03 | Yêu cầu đang chờ bị quên khi xoay máy / mở lại app | Gửi mã rồi xoay máy hoặc mở lại app | Vẫn hiện *Đang chờ bệnh nhân xác nhận* |
+| BS-04 | Bệnh nhân tạo mã mới cắt bác sĩ đang xem | Bác sĩ đang xem, bệnh nhân tạo mã mới | Bác sĩ vẫn đọc tiếp; chỉ mã cũ chưa ai dùng bị hủy |
+| BS-05 | Hồ sơ thiếu chẩn đoán, nơi khám, ngày khám | Mở hồ sơ ở tab Đang xem | Hiện đủ chẩn đoán, cơ sở, bác sĩ, ngày khám, ngày ghi nhận |
+| BS-06 | Ghi chú gửi trùng, không biết đã duyệt chưa | Gửi cùng nội dung 2 lần; bệnh nhân duyệt | Lần 2 bị chặn; ô nhập tự xóa; danh sách ghi chú hiện *Chờ duyệt / Đã duyệt / Bệnh nhân đã từ chối* |
+| BS-07 | Ghi chú đã duyệt mất tên bác sĩ | Bệnh nhân duyệt ghi chú | Hồ sơ mới ghi *BS. Trần Văn B · Phòng khám B* và ngày khám |
+| BS-08 | Lỗi tiếng Anh kỹ thuật | Nhập mã sai, gửi ghi chú rỗng | Thông báo tiếng Việt |
+| BS-09 | Admin không duyệt lại / thu hồi được bác sĩ | Admin → Duyệt bác sĩ | Thấy mọi bác sĩ kèm trạng thái; có *Duyệt lại* và *Thu hồi quyền*; thu hồi đóng mọi phiên của bác sĩ đó và bác sĩ đăng nhập được báo lý do |
+| BS-10 | Bác sĩ không được báo kết quả yêu cầu | Bệnh nhân đồng ý / từ chối / thu hồi | App bác sĩ hiện thông báo tương ứng |
+| BS-11 | Hết giờ vẫn thấy hồ sơ; hồ sơ mới không tự hiện | Chờ phiên hết giờ | Hồ sơ biến mất ngay khi đồng hồ về 0; có gợi ý *Tải lại hồ sơ* |
+| BS-12 | Lộ tên bệnh nhân trước khi đồng ý | Gửi mã, chưa đồng ý | Chưa hiện tên bệnh nhân |
+| BS-13 | Khung trống, quét mã tranh chấp với đồng bộ | Mở tab Quét QR; quét mã ngay lúc app đồng bộ | Không còn khung trống; yêu cầu không bị ghi đè thành “hết hạn” |
 ---
 
 ## Bước 10. Lỗi thường gặp và cách xử lý

@@ -66,7 +66,8 @@ public final class ApiDtos {
         String status,
         String patientName,
         String doctorName,
-        String doctorOrganization
+        String doctorOrganization,
+        String closeReason
     ) {}
 
     public record ClaimRequest(@NotBlank @Size(max = 100) String token) {}
@@ -95,7 +96,8 @@ public final class ApiDtos {
 
     public record CreateNoteRequest(@NotBlank @Size(max = 3000) String content) {}
     public record NoteReviewRequest(@NotNull Boolean approved) {}
-    public record NoteView(String id, String shareId, String doctorName, String content, String status, long createdAtEpochMs) {}
+    public record NoteView(String id, String shareId, String doctorName, String content, String status, long createdAtEpochMs,
+                           String patientName, Long reviewedAtEpochMs) {}
 
     public record AuditView(
         Long id,
@@ -110,7 +112,8 @@ public final class ApiDtos {
         String hash
     ) {}
 
-    public record DoctorReviewView(String id, String email, String displayName, String organization, boolean doctorApproved) {}
+    /** status: PENDING (chờ duyệt), APPROVED (đang hoạt động) or DISABLED (bị từ chối / thu hồi). */
+    public record DoctorReviewView(String id, String email, String displayName, String organization, boolean doctorApproved, String status) {}
     public record DoctorDecisionRequest(@NotNull Boolean approved) {}
     public record IntegrityResponse(boolean valid, Long brokenAtEventId, long checkedEvents, String summary) {}
     public record SecurityAlertView(String action, String detail, long occurredAtEpochMs) {}

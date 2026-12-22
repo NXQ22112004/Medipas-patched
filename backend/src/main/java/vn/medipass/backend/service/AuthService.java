@@ -48,7 +48,14 @@ public class AuthService {
             // Same answer as a wrong password so a lock does not reveal that the account exists.
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Email hoặc mật khẩu không đúng");
         }
-        if (!account.enabled || !passwords.matches(request.password(), account.passwordHash)) {
+        boolean passwordOk = passwords.matches(request.password(), account.passwordHash);
+        if (passwordOk && !account.enabled && account.role.name().equals("DOCTOR")) {
+            // Correct password on a rejected/withdrawn doctor account: say so instead of "wrong password",
+            // and do not count it as a failed attempt (otherwise the doctor locks the account by retrying).
+            audit.record(account.id, account.id, "LOGIN_FAILED", "Tài khoản bác sĩ đã bị admin từ chối hoặc thu hồi");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Tài khoản bác sĩ đã bị quản trị viên từ chối hoặc thu hồi quyền");
+        }
+        if (!account.enabled || !passwordOk) {
             account.failedLoginAttempts++;
             if (account.failedLoginAttempts >= MAX_FAILURES) {
                 account.lockedUntilEpochMs = now + LOCK_MILLIS;

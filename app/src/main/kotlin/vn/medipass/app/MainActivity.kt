@@ -32,7 +32,9 @@ class MainActivity : FragmentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    // Release builds block screenshots and screen sharing of health data. Debug builds allow them so the app can
+    // be demonstrated on a projector or recorded (BS-02).
+    if (!BuildConfig.DEBUG) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     window.decorView.filterTouchesWhenObscured = true
     enableEdgeToEdge()
 

@@ -134,9 +134,12 @@ s, sh2 = call("POST", "/api/shares", pt, body={"scopes": ["Bệnh nền"], "dura
 call("POST", "/api/shares/claim", dt, body={"token": sh2["token"]}, dev=DOCDEV)
 call("POST", f"/api/shares/{sh2['id']}/decision", pt, body={"approved": True})
 s, j = call("POST", f"/api/shares/{sh2['id']}/notes", dt, body={"content": "x"}); rec("SHR-16", "Phiên chỉ xem: không cho ghi chú", s == 403, f"HTTP {s}")
-# new session supersedes old
+# new QR: cancels only the unused QR, never a doctor who is already reading (BS-04)
+s, unused = call("POST", "/api/shares", pt, body={"scopes": ["Dị ứng"], "durationMinutes": 15, "allowNotes": False})
 s, sh3 = call("POST", "/api/shares", pt, body={"scopes": ["Dị ứng"], "durationMinutes": 15, "allowNotes": False})
-s, j = call("GET", f"/api/shares/{sh2['id']}/records", dt); rec("SHR-17", "Tạo phiên mới thu hồi phiên cũ đang ACTIVE", s == 403, f"HTTP {s}")
+s, j = call("GET", f"/api/shares/{sh2['id']}/records", dt)
+s2, j2 = call("POST", "/api/shares/claim", dt, body={"token": unused["token"]}, dev=DOCDEV)
+rec("SHR-17", "Tạo mã mới: bác sĩ đang xem vẫn xem tiếp, mã cũ chưa dùng bị hủy", s == 200 and s2 in (400, 403, 404, 409, 410), f"HTTP {s}, mã cũ {s2}")
 # decline
 call("POST", "/api/shares/claim", dt, body={"token": sh3["token"]}, dev=DOCDEV)
 s, j = call("POST", f"/api/shares/{sh3['id']}/decision", pt, body={"approved": False}); rec("SHR-18", "Bệnh nhân từ chối yêu cầu", s == 200 and j["status"] == "REVOKED", f"HTTP {s}")

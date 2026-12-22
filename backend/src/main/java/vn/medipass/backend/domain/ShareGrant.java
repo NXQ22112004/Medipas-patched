@@ -49,4 +49,8 @@ public class ShareGrant {
     public Long accessExpiresAtEpochMs;
     public Long consumedAtEpochMs;
     public Long closedAtEpochMs;
+
+    /** DECLINED, REVOKED_BY_PATIENT, EXPIRED, QR_CANCELLED or DOCTOR_DISABLED; null while the share is open. */
+    @Column(length = 32)
+    public String closeReason;
 }

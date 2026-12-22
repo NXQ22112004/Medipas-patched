@@ -63,6 +63,16 @@ android {
     compose = true
     buildConfig = true
   }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { test ->
+        // Opt-in end-to-end run: MEDIPASS_E2E_BASE_URL=http://localhost:8081/ ./gradlew :app:testDebugUnitTest
+        System.getenv("MEDIPASS_E2E_BASE_URL")?.let { test.systemProperty("medipass.e2e.baseUrl", it) }
+        System.getenv("MEDIPASS_E2E_PATIENT2")?.let { test.systemProperty("medipass.e2e.patient2", it) }
+      }
+    }
+  }
 }
 kotlin { jvmToolchain(17) }
 
@@ -75,10 +85,18 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.biometric)
   implementation(libs.androidx.lifecycle.runtime.compose)
+  implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.rootbeer)
   implementation(libs.zxing.embedded)
   implementation(libs.retrofit.core)
   implementation(libs.retrofit.gson)
   testImplementation("junit:junit:4.13.2")
+  // End-to-end UI tests on the JVM (Robolectric) against a running local backend; skipped when none is configured.
+  testImplementation("org.robolectric:robolectric:4.18.1")
+  testImplementation("androidx.test:core:1.7.0")
+  testImplementation("androidx.test.ext:junit:1.3.0")
+  testImplementation(platform(libs.androidx.compose.bom))
+  testImplementation("androidx.compose.ui:ui-test-junit4")
+  debugImplementation("androidx.compose.ui:ui-test-manifest")
   debugImplementation(libs.androidx.compose.ui.tooling)
 }
