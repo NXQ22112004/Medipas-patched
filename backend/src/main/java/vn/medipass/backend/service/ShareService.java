@@ -209,7 +209,7 @@ public class ShareService {
     @Transactional
     public ApiDtos.DecisionResponse decide(SessionUser patient, String shareId, ApiDtos.DecisionRequest decision) {
         requireRole(patient, Role.PATIENT);
-        ShareGrant grant = shares.findById(shareId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        ShareGrant grant = shares.findLockedById(shareId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         requireOwner(patient, grant);
         if (grant.status != ShareStatus.WAITING_FOR_PATIENT) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Yêu cầu không còn chờ xác nhận");
@@ -232,7 +232,7 @@ public class ShareService {
     @Transactional
     public ApiDtos.ShareView revoke(SessionUser patient, String shareId) {
         requireRole(patient, Role.PATIENT);
-        ShareGrant grant = shares.findById(shareId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        ShareGrant grant = shares.findLockedById(shareId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         requireOwner(patient, grant);
         if (grant.status == ShareStatus.ACTIVE || grant.status == ShareStatus.WAITING_FOR_PATIENT || grant.status == ShareStatus.QR_READY) {
             grant.closeReason = grant.status == ShareStatus.QR_READY ? "QR_CANCELLED" : "REVOKED_BY_PATIENT";
@@ -313,7 +313,7 @@ public class ShareService {
     @Transactional
     public ApiDtos.NoteView reviewNote(SessionUser patient, String noteId, ApiDtos.NoteReviewRequest request) {
         requireRole(patient, Role.PATIENT);
-        DoctorNote note = notes.findById(noteId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        DoctorNote note = notes.findLockedById(noteId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         if (!note.patientId.equals(patient.id())) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         if (!"PENDING".equals(note.status)) throw new ResponseStatusException(HttpStatus.CONFLICT, "Ghi chú đã được xử lý");
         boolean approved = Boolean.TRUE.equals(request.approved());

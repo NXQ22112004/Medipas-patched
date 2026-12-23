@@ -13,13 +13,13 @@ public final class ApiDtos {
     private ApiDtos() {}
 
     public record LoginRequest(
-        @NotBlank @Email String email,
+        @NotBlank @Email @Size(max = 190) String email,
         @NotBlank @Size(max = 128) String password
     ) {}
 
-    public record SendOtpRequest(@NotBlank @Email String email) {}
+    public record SendOtpRequest(@NotBlank @Email @Size(max = 190) String email) {}
     public record RegisterRequest(
-        @NotBlank @Email String email,
+        @NotBlank @Email @Size(max = 190) String email,
         @NotBlank @Size(min = 6, max = 6) String code,
         @NotBlank @Size(max = 120) String displayName,
         @NotBlank @Size(min = 10, max = 128) String password,

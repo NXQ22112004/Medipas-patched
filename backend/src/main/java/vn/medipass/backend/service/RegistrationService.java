@@ -47,20 +47,18 @@ public class RegistrationService {
         if (!mailer.configured()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Máy chủ chưa cấu hình gửi email");
         }
-        if (accounts.findByEmailIgnoreCase(email).isPresent()) {
-            // Do not reveal that the address is registered: answer like a normal request and tell the owner by e-mail.
-            sendQuietly(email, "Thông báo MediPass",
-                "Có người vừa yêu cầu tạo tài khoản MediPass bằng email này, nhưng email đã có tài khoản. Nếu không phải bạn, hãy bỏ qua thư này.");
-            return;
-        }
+        // A registered address takes exactly the same path (resend delay, stored challenge, BCrypt time) and only the
+        // mail text differs. Otherwise asking twice, or trying a wrong code, told registered addresses apart (BN2-01).
+        boolean registered = accounts.findByEmailIgnoreCase(email).isPresent();
         long now = System.currentTimeMillis();
-        EmailOtpChallenge challenge = challenges.findById(email).orElseGet(EmailOtpChallenge::new);
+        EmailOtpChallenge challenge = challenges.findLockedByEmail(email).orElseGet(EmailOtpChallenge::new);
         if (challenge.lastSentAtEpochMs > now - RESEND_DELAY_MS) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Vui lòng chờ trước khi yêu cầu mã mới");
         }
         int code = 100000 + random.nextInt(900000);
         challenge.email = email;
-        challenge.codeHash = passwords.encode(Integer.toString(code));
+        // Nobody receives the code of a registered address, so it is stored as a value no six digits can match.
+        challenge.codeHash = passwords.encode(registered ? UUID.randomUUID().toString() : Integer.toString(code));
         challenge.expiresAtEpochMs = now + OTP_LIFETIME_MS;
         challenge.lastSentAtEpochMs = now;
         challenge.attempts = 0;
@@ -68,8 +66,13 @@ public class RegistrationService {
         SimpleMailMessage message = new SimpleMailMessage();
         message.setFrom(from);
         message.setTo(email);
-        message.setSubject("Mã xác minh MediPass");
-        message.setText("Mã xác minh của bạn là " + code + ". Mã hết hạn sau 10 phút.");
+        if (registered) {
+            message.setSubject("Thông báo MediPass");
+            message.setText("Có người vừa yêu cầu tạo tài khoản MediPass bằng email này, nhưng email đã có tài khoản. Nếu không phải bạn, hãy bỏ qua thư này.");
+        } else {
+            message.setSubject("Mã xác minh MediPass");
+            message.setText("Mã xác minh của bạn là " + code + ". Mã hết hạn sau 10 phút.");
+        }
         // Sent in the background after commit (OTP-02). If the mail server refuses it, the challenge is removed
         // so the user can ask again at once instead of waiting for the resend delay.
         String codeHash = challenge.codeHash;
@@ -81,8 +84,13 @@ public class RegistrationService {
     @Transactional(noRollbackFor = ResponseStatusException.class)
     public ApiDtos.UserView register(ApiDtos.RegisterRequest request) {
         String email = normalize(request.email());
+        if (request.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            // BCrypt reads at most 72 bytes; a Vietnamese letter takes 2-3 of them (BN2-03).
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mật khẩu quá dài · tối đa 72 ký tự, chữ có dấu tính là 2–3 ký tự");
+        }
         // The OTP is checked first: only the owner of the mailbox can learn whether it is already registered (BN-06).
-        EmailOtpChallenge challenge = challenges.findById(email)
+        // Locked, so parallel requests cannot register twice or guess more codes than MAX_ATTEMPTS (BN2-02).
+        EmailOtpChallenge challenge = challenges.findLockedByEmail(email)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hãy yêu cầu mã OTP trước"));
         if (challenge.expiresAtEpochMs < System.currentTimeMillis() || challenge.attempts >= MAX_ATTEMPTS) {
             challenges.delete(challenge);
@@ -118,15 +126,6 @@ public class RegistrationService {
         challenges.delete(challenge);
         audit.record(account.id, account.id, "ACCOUNT_REGISTERED", "Tạo tài khoản sau khi xác minh email");
         return AuthService.view(account);
-    }
-
-    private void sendQuietly(String to, String subject, String text) {
-        SimpleMailMessage message = new SimpleMailMessage();
-        message.setFrom(from);
-        message.setTo(to);
-        message.setSubject(subject);
-        message.setText(text);
-        mailer.sendAfterCommit(message, null);
     }
 
     private static String normalize(String email) {

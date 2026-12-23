@@ -409,6 +409,7 @@ Dùng bảng này để nhóm tự xác nhận từng lỗi đã được sửa.
 | Lỗi 500 khi lưu hồ sơ dài | Còn CSDL tạo từ bản gốc | Tắt máy chủ, xóa `backend\data`, chạy lại |
 | Đăng nhập trả **429** | Vượt giới hạn tần suất | Chờ 1 phút, hoặc đặt `MEDIPASS_AUTH_RATE_LIMIT` lớn hơn khi kiểm thử |
 | Đăng nhập demo sai dù đúng mật khẩu | Đã nhập sai 5 lần nên tài khoản bị khóa 15 phút | Chờ 15 phút hoặc xóa `backend\data` |
+| Gửi OTP báo “Máy chủ chưa cấu hình gửi email” | Chưa đặt `MEDIPASS_SMTP_*` trong cửa sổ chạy máy chủ | Làm Bước 5 rồi khởi động lại máy chủ |
 | Thư OTP không tới | Sai cấu hình SMTP/App Password, hoặc thư vào Spam | Xem log máy chủ có `Mail sending failed`; kiểm tra mục Spam; xem Bước 5 |
 | Không hiện hộp thoại vân tay | Máy ảo chưa có PIN/vân tay | Làm Bước 6.4 |
 

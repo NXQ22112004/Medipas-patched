@@ -24,6 +24,7 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
  */
 @RestControllerAdvice
 public class ApiErrorHandler {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ApiErrorHandler.class);
     private static final Map<String, String> FIELD_LABELS = Map.ofEntries(
         Map.entry("email", "Email"),
         Map.entry("password", "Mật khẩu"),
@@ -69,6 +70,29 @@ public class ApiErrorHandler {
     public ResponseEntity<Map<String, Object>> status(ResponseStatusException exception, HttpServletRequest request) {
         String reason = exception.getReason();
         return body(exception.getStatusCode(), reason == null || reason.isBlank() ? defaultMessage(exception.getStatusCode()) : reason, request);
+    }
+
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, Object>> conflict(org.springframework.dao.DataIntegrityViolationException exception, HttpServletRequest request) {
+        log.warn("Conflicting write on {}: {}", request.getRequestURI(), exception.getClass().getSimpleName());
+        return body(HttpStatus.CONFLICT, defaultMessage(HttpStatus.CONFLICT), request);
+    }
+
+    /** Anything unexpected: details go to the log only. The text used to reach the phone, SQL included (MC2-01). */
+    @ExceptionHandler(RuntimeException.class)
+    public ResponseEntity<Map<String, Object>> unexpected(RuntimeException exception, HttpServletRequest request) {
+        if (exception instanceof org.springframework.security.access.AccessDeniedException
+            || exception instanceof org.springframework.security.core.AuthenticationException) {
+            throw exception; // Spring Security turns these into 403 / 401.
+        }
+        if (exception instanceof org.springframework.web.ErrorResponse known) {
+            return body(known.getStatusCode(), defaultMessage(known.getStatusCode()), request);
+        }
+        if (exception instanceof org.springframework.beans.TypeMismatchException) {
+            return body(HttpStatus.BAD_REQUEST, defaultMessage(HttpStatus.BAD_REQUEST), request);
+        }
+        log.error("Unexpected error on {} {}", request.getMethod(), request.getRequestURI(), exception);
+        return body(HttpStatus.INTERNAL_SERVER_ERROR, defaultMessage(HttpStatus.INTERNAL_SERVER_ERROR), request);
     }
 
     static String describe(FieldError error) {

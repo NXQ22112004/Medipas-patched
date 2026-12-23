@@ -39,7 +39,7 @@ public class AuditController {
     }
 
     private ApiDtos.AuditView view(AuditEvent event) {
-        String actor = accounts.findById(event.actorId).map(account -> account.displayName).orElse(event.actorId);
+        String actor = accounts.findById(event.actorId).map(account -> account.displayName).orElse("system".equals(event.actorId) ? "Hệ thống" : event.actorId);
         return new ApiDtos.AuditView(
             event.id, actor, event.action, event.detail, event.device, event.deviceInfo, event.resourceId,
             event.occurredAtEpochMs, event.previousHash, event.hash

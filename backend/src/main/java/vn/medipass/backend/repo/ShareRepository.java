@@ -10,6 +10,11 @@ import org.springframework.data.repository.query.Param;
 import vn.medipass.backend.domain.ShareGrant;
 
 public interface ShareRepository extends JpaRepository<ShareGrant, String> {
+    /** For every change of state: two answers sent at the same moment must be handled one after the other (BN2-04). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from ShareGrant s where s.id = :id")
+    Optional<ShareGrant> findLockedById(@Param("id") String id);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from ShareGrant s where s.tokenHash = :tokenHash")
     Optional<ShareGrant> findLockedByTokenHash(@Param("tokenHash") String tokenHash);

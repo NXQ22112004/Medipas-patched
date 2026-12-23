@@ -19,6 +19,10 @@ public class PatientRecordService {
         "Dị ứng", "Thuốc đang dùng", "Bệnh nền", "Xét nghiệm 3 tháng gần nhất", "Lần khám gần đây"
     );
 
+    private static final long RETRY_WINDOW_MS = 2 * 60_000L;
+    private static final long DAY_MS = 24 * 60 * 60_000L;
+    private static final long EARLIEST_VISIT_MS = -2_208_988_800_000L; // 01/01/1900
+
     private final HealthRecordRepository records;
     private final AuditService audit;
 
@@ -41,6 +45,7 @@ public class PatientRecordService {
         if (!ALLOWED_SCOPES.contains(request.scope())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Loại hồ sơ không hợp lệ");
         }
+        requirePlausibleVisitDate(request.visitDateEpochMs());
         HealthRecord record = new HealthRecord();
         record.id = UUID.randomUUID().toString();
         record.patientId = patient.id();
@@ -52,6 +57,12 @@ public class PatientRecordService {
         record.diagnosis = blankToNull(request.diagnosis());
         record.visitDateEpochMs = request.visitDateEpochMs();
         record.recordedAtEpochMs = System.currentTimeMillis();
+        // The answer can get lost on a weak network and the patient presses "Lưu" again: same content within two
+        // minutes is that retry, not a second record (BN2-06).
+        for (HealthRecord recent : records.findByPatientIdOrderByRecordedAtEpochMsDesc(patient.id())) {
+            if (recent.recordedAtEpochMs < record.recordedAtEpochMs - RETRY_WINDOW_MS) break;
+            if (sameContent(recent, record)) return view(recent);
+        }
         records.save(record);
         audit.record(patient.id(), patient.id(), "HEALTH_RECORD_CREATED", "Bệnh nhân thêm một mục hồ sơ");
         return view(record);
@@ -64,6 +75,7 @@ public class PatientRecordService {
         if (!ALLOWED_SCOPES.contains(request.scope())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Loại hồ sơ không hợp lệ");
         }
+        requirePlausibleVisitDate(request.visitDateEpochMs());
         HealthRecord record = owned(patient, recordId);
         record.scope = request.scope();
         record.title = request.title().trim();
@@ -100,6 +112,20 @@ public class PatientRecordService {
             record.id, record.scope, record.title, record.content, record.recordedAtEpochMs,
             record.facility, record.clinician, record.diagnosis, record.visitDateEpochMs
         );
+    }
+
+    private static boolean sameContent(HealthRecord a, HealthRecord b) {
+        return java.util.Objects.equals(a.scope, b.scope) && java.util.Objects.equals(a.title, b.title)
+            && java.util.Objects.equals(a.content, b.content) && java.util.Objects.equals(a.facility, b.facility)
+            && java.util.Objects.equals(a.clinician, b.clinician) && java.util.Objects.equals(a.diagnosis, b.diagnosis)
+            && java.util.Objects.equals(a.visitDateEpochMs, b.visitDateEpochMs);
+    }
+
+    /** One day of slack for time zones ahead of the server (BN2-07). */
+    private static void requirePlausibleVisitDate(Long visitDate) {
+        if (visitDate != null && (visitDate < EARLIEST_VISIT_MS || visitDate > System.currentTimeMillis() + DAY_MS)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày khám không hợp lệ hoặc ở tương lai");
+        }
     }
 
     private static String blankToNull(String value) {
