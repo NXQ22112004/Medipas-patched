@@ -217,9 +217,15 @@ fun MediPassApp(
   val tab = destination.takeIf { wanted -> navItems.any { it.title == wanted } } ?: "Tổng quan"
   // Keeps what was typed on each tab while the app is locked or another tab is open (BN2-14), per account.
   val tabStates = rememberSaveableStateHolder()
-  DisposableEffect(state.userEmail) {
-    val email = state.userEmail
-    onDispose { (patientNav + doctorNav + adminNav).map { it.title }.distinct().forEach { tabStates.removeState("$email|$it") } }
+  // Forget the previous account's typing when another account signs in. Not on dispose: that also runs when the
+  // phone is rotated, and would wipe what the user was typing.
+  var tabStatesOwner by rememberSaveable { mutableStateOf(state.userEmail) }
+  LaunchedEffect(state.userEmail) {
+    val previous = tabStatesOwner
+    if (previous != state.userEmail) {
+      (patientNav + doctorNav + adminNav).map { it.title }.distinct().forEach { tabStates.removeState("$previous|$it") }
+      tabStatesOwner = state.userEmail
+    }
   }
   var wasSignedIn by remember { mutableStateOf(false) }
   LaunchedEffect(state.authenticated) {
