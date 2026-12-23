@@ -58,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -212,6 +213,21 @@ fun MediPassApp(
     UserRole.DOCTOR -> doctorNav
     UserRole.ADMIN -> adminNav
   }
+  // A tab of the previous role ("Hồ sơ" after an admin signs in) falls back to the home tab.
+  val tab = destination.takeIf { wanted -> navItems.any { it.title == wanted } } ?: "Tổng quan"
+  // Keeps what was typed on each tab while the app is locked or another tab is open (BN2-14), per account.
+  val tabStates = rememberSaveableStateHolder()
+  DisposableEffect(state.userEmail) {
+    val email = state.userEmail
+    onDispose { (patientNav + doctorNav + adminNav).map { it.title }.distinct().forEach { tabStates.removeState("$email|$it") } }
+  }
+  var wasSignedIn by remember { mutableStateOf(false) }
+  LaunchedEffect(state.authenticated) {
+    if (state.authenticated) wasSignedIn = true else if (wasSignedIn) {
+      wasSignedIn = false
+      destination = "Tổng quan"
+    }
+  }
 
   Scaffold(
     containerColor = canvas,
@@ -221,7 +237,7 @@ fun MediPassApp(
         NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
           navItems.forEach { item ->
             NavigationBarItem(
-              selected = destination == item.title,
+              selected = tab == item.title,
               onClick = { destination = item.title },
               icon = { Text(item.glyph, fontSize = 19.sp, fontWeight = FontWeight.SemiBold) },
               label = { Text(item.title, fontSize = 10.sp, maxLines = 1) }
@@ -307,14 +323,14 @@ fun MediPassApp(
         else -> null
       }
 
-      when (role) {
+      tabStates.SaveableStateProvider(state.userEmail + "|" + tab) { when (role) {
         UserRole.PATIENT -> PatientContent(
-          destination, state, clock, shareBlockMessage,
+          tab, state, clock, shareBlockMessage,
           onDestination = { destination = it },
           onStepUp = onStepUp
         )
         UserRole.DOCTOR -> DoctorContent(
-          destination, state, clock,
+          tab, state, clock,
           onScan = {
             val options = ScanOptions()
               .setPrompt("Quét mã chia sẻ MediPass")
@@ -331,8 +347,8 @@ fun MediPassApp(
           },
           onDestination = { destination = it }
         )
-        UserRole.ADMIN -> AdminContent(destination, state, onStepUp)
-      }
+        UserRole.ADMIN -> AdminContent(tab, state, onStepUp)
+      } }
       }
     }
   }
@@ -466,13 +482,19 @@ private fun LoginScreen(state: DemoAppState, modifier: Modifier = Modifier) {
               }
             )
           }
+          // The snackbar is behind this dialog, so the answer of the server is shown here as well (BN2-15).
+          state.toast?.let { Text(it, color = amber, fontSize = 12.sp) }
           if (otpRequested) Text("Mã được gửi tới email trên, thường trong vài giây; nếu chưa thấy hãy xem cả mục Spam/Quảng cáo. Mã dùng được 10 phút.", color = mutedInk, fontSize = 11.sp, lineHeight = 15.sp)
         }
       },
       confirmButton = {
         TextButton(onClick = {
-          state.registerAccount(email, otp, displayName, password, role, organization) { ok -> if (ok) registering = false }
-        }, enabled = otp.length == 6 && displayName.isNotBlank() && password.length >= 10) { Text("Đăng ký") }
+          state.registerAccount(email, otp, displayName, password, role, organization) { ok ->
+            if (ok) {
+              registering = false; otp = ""; otpRequested = false; otpCooldownUntil = 0L
+            }
+          }
+        }, enabled = state.busy == null && otp.length == 6 && displayName.isNotBlank() && password.length >= 10) { Text("Đăng ký") }
       },
       dismissButton = { TextButton(onClick = { registering = false }) { Text("Hủy") } }
     )
@@ -725,6 +747,7 @@ private fun VisitCard(place: String, detail: String, badge: String) {
 
 @Composable
 private fun AccessRequestCard(state: DemoAppState, onStepUp: (String, () -> Unit) -> Unit) {
+  val requestId = state.share?.id
   SoftCard(color = softAmber) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
       Box(Modifier.size(36.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
@@ -745,7 +768,7 @@ private fun AccessRequestCard(state: DemoAppState, onStepUp: (String, () -> Unit
         shape = RoundedCornerShape(14.dp)
       ) { Text("Từ chối", color = red) }
       Button(
-        onClick = { onStepUp("Xác nhận chia sẻ") { state.approveAccess() } },
+        onClick = { onStepUp("Xác nhận chia sẻ") { state.approveAccess(requestId) } },
         enabled = state.busy == null,
         modifier = Modifier.weight(1f).height(48.dp),
         shape = RoundedCornerShape(14.dp),
@@ -970,7 +993,11 @@ private fun OtherActiveSharesCard(state: DemoAppState, clock: Long) {
 @Composable
 private fun ShareClosedScreen(session: ShareSession, header: @Composable ColumnScope.() -> Unit = {}, onNewSession: () -> Unit) {
   val title = when (session.status) {
-    ShareStatus.REVOKED -> "Bạn đã đóng phiên"
+    ShareStatus.REVOKED -> when (session.closeReason) {
+      "DOCTOR_DISABLED" -> "Phiên bị đóng vì tài khoản bác sĩ đã bị khóa"
+      "DECLINED" -> "Bạn đã từ chối yêu cầu"
+      else -> "Bạn đã đóng phiên"
+    }
     ShareStatus.EXPIRED -> "Phiên đã hết hạn"
     else -> "Mã QR đã hết hạn"
   }
@@ -998,13 +1025,16 @@ private val recordFilters = listOf(
 )
 private const val TITLE_MAX = 160
 private const val CONTENT_MAX = 3000
+private const val EARLIEST_VISIT_MS = -2_208_988_800_000L // 01/01/1900
 private val viDate = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.forLanguageTag("vi")).apply { isLenient = false }
 
 /** Parses dd/MM/yyyy; null when empty, or Long.MIN_VALUE when the text is not a valid past date. */
 private fun parseVisitDate(text: String): Long? {
   if (text.isBlank()) return null
+  // "yyyy" alone also accepts 26 as the year 26 (BN2-07).
+  if (!Regex("""\d{1,2}/\d{1,2}/\d{4}""").matches(text.trim())) return Long.MIN_VALUE
   val parsed = runCatching { viDate.parse(text.trim())?.time }.getOrNull() ?: return Long.MIN_VALUE
-  return if (parsed > System.currentTimeMillis()) Long.MIN_VALUE else parsed
+  return if (parsed > System.currentTimeMillis() || parsed < EARLIEST_VISIT_MS) Long.MIN_VALUE else parsed
 }
 
 @Composable
@@ -1113,6 +1143,7 @@ private fun RecordsScreen(state: DemoAppState) {
           if (problem != null && (newTitle.isNotEmpty() || newContent.isNotEmpty() || visitDate.isNotEmpty())) {
             Text(problem, color = red, fontSize = 11.sp)
           }
+          state.toast?.let { Text(it, color = amber, fontSize = 11.sp) }
           if (state.busy == "saveRecord") Text("Đang lưu lên máy chủ…", color = mutedInk, fontSize = 11.sp)
         }
       },
@@ -1195,7 +1226,10 @@ private fun ProfileScreen(state: DemoAppState, onStepUp: (String, () -> Unit) ->
       SectionTitle("Phiên chia sẻ")
       SettingRow("Trạng thái", shareStatusLabel(state.share?.status))
       OutlinedButton(
-        onClick = { onStepUp("Xác nhận thu hồi quyền truy cập") { state.revokeShare() } },
+        onClick = {
+          val shareId = state.share?.id
+          onStepUp("Xác nhận thu hồi quyền truy cập") { state.revokeShare(shareId) }
+        },
         enabled = state.share?.status == ShareStatus.ACTIVE || state.share?.status == ShareStatus.WAITING_FOR_PATIENT || state.share?.status == ShareStatus.QR_READY,
         modifier = Modifier.fillMaxWidth().height(48.dp),
         shape = RoundedCornerShape(15.dp)

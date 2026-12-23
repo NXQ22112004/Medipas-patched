@@ -5,8 +5,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
@@ -18,6 +21,7 @@ import vn.medipass.app.data.api.DecisionBody
 import vn.medipass.app.data.api.DoctorReviewDto
 import vn.medipass.app.data.api.HealthRecordDto
 import vn.medipass.app.data.api.LoginBody
+import vn.medipass.app.data.api.RefreshBody
 import vn.medipass.app.data.api.RegisterBody
 import vn.medipass.app.data.api.SendOtpBody
 import vn.medipass.app.data.api.NoteBody
@@ -176,10 +180,18 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   var busy by mutableStateOf<String?>(null)
     private set
 
+  /** Work of the signed-in account; cancelled as a whole by [signOut]. */
+  private var sessionJob: Job = SupervisorJob(scope.coroutineContext[Job])
+  private var logoutJob: Job? = null
+
+  private fun rethrowCancellation(error: Exception) {
+    if (error is kotlinx.coroutines.CancellationException) throw error
+  }
+
   private inline fun guarded(action: String, crossinline block: suspend () -> Unit) {
     if (busy != null) return
     busy = action
-    scope.launch {
+    scope.launch(sessionJob) {
       try {
         block()
       } finally {
@@ -198,16 +210,21 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   }
 
   fun signIn(email: String, password: String) {
-    scope.launch {
+    if (loading) return
+    scope.launch(sessionJob) {
       loading = true
       try {
+        // The server signs out this whole phone, so a late sign-out must not hit the new login.
+        withTimeoutOrNull(5_000) { logoutJob?.join() }
+        logoutJob?.cancel()
         val response = api.login(LoginBody(email.trim(), password))
         tokenStore.save(response.accessToken, response.refreshToken)
         applyUser(response.user)
         authenticated = true
-        loadRemoteData(quiet = false)
+        loadRemoteData(quiet = false, wait = true)
         toast = "Đã đăng nhập · vai trò do máy chủ xác định"
       } catch (error: Exception) {
+        rethrowCancellation(error)
         tokenStore.clear()
         toast = if ((error as? HttpException)?.code() == 401) "Email hoặc mật khẩu không đúng"
           else errorMessage(error, "Không thể đăng nhập vào MediPass API")
@@ -218,13 +235,14 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   }
 
   fun sendRegistrationOtp(email: String, onResult: (OtpSendResult) -> Unit = {}) {
-    scope.launch {
+    scope.launch(sessionJob) {
       try {
         val response = api.sendRegistrationOtp(SendOtpBody(email.trim()))
         if (!response.isSuccessful) throw HttpException(response)
         toast = "Đã gửi yêu cầu · mã OTP sẽ tới email trong giây lát"
         onResult(OtpSendResult.SENT)
       } catch (error: Exception) {
+        rethrowCancellation(error)
         if (error is HttpException && error.code() == 429) {
           toast = "Mã vừa được gửi · hãy kiểm tra email (cả mục Spam) hoặc chờ 1 phút để gửi lại"
           onResult(OtpSendResult.WAIT)
@@ -237,56 +255,70 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   }
 
   fun registerAccount(email: String, code: String, displayName: String, password: String, role: String, organization: String?, onResult: (Boolean) -> Unit = {}) {
-    scope.launch {
+    guarded("register") {
       try {
         api.register(RegisterBody(email.trim(), code.trim(), displayName.trim(), password, role, organization?.trim()?.ifBlank { null }))
         toast = if (role == "DOCTOR") "Đăng ký thành công · chờ admin duyệt trước khi đăng nhập" else "Đăng ký thành công · hãy đăng nhập"
         onResult(true)
       } catch (error: Exception) {
+        rethrowCancellation(error)
         toast = errorMessage(error, "Không đăng ký được tài khoản")
         onResult(false)
       }
     }
   }
 
+  /**
+   * Leaves the account at once, also without a network. Everything still running for this account is cancelled
+   * first, so a late answer cannot put its health data on the next user's screen (BN2-09).
+   */
   fun signOut() {
-    scope.launch {
+    val access = tokenStore.read()
+    val refresh = tokenStore.readRefreshToken()
+    sessionJob.cancel()
+    sessionJob = SupervisorJob(scope.coroutineContext[Job])
+    tokenStore.clear()
+    busy = null
+    dismissedShareId = null
+    accounts = emptyList()
+    needsUnlock = false
+    online = true
+    authenticated = false
+    authRole = "PATIENT"
+    userName = ""
+    userEmail = ""
+    userOrganization = null
+    doctorApproved = false
+    pendingNote = null
+    pendingNoteId = null
+    requestDoctor = ""
+    activeDoctor = ""
+    doctorSessions = emptyList()
+    doctorSessionsLoaded = false
+    selectedShareId = null
+    recordsShareId = null
+    myNotes = emptyList()
+    patientActiveShares = emptyList()
+    doctorAccounts = emptyList()
+    pendingClaimToken = null
+    share = null
+    accessRequest = false
+    auditEntries = emptyList()
+    patientRecords = emptyList()
+    doctorRecords = emptyList()
+    pendingDoctors = emptyList()
+    securityAlerts = emptyList()
+    integrityResult = null
+    integritySummary = ""
+    lastSyncAt = 0L
+    if (access == null) return
+    logoutJob = scope.launch {
       try {
-        if (authenticated) api.logout()
-      } catch (_: Exception) {
-        // Clear the local session even when the server cannot be reached.
-      } finally {
-        tokenStore.clear()
-        needsUnlock = false
-        online = true
-        authenticated = false
-        authRole = "PATIENT"
-        userName = ""
-        userEmail = ""
-        userOrganization = null
-        doctorApproved = false
-        pendingNote = null
-        pendingNoteId = null
-        requestDoctor = ""
-        activeDoctor = ""
-        doctorSessions = emptyList()
-        doctorSessionsLoaded = false
-        selectedShareId = null
-        recordsShareId = null
-        myNotes = emptyList()
-        patientActiveShares = emptyList()
-        doctorAccounts = emptyList()
-        pendingClaimToken = null
-        share = null
-        accessRequest = false
-        auditEntries = emptyList()
-        patientRecords = emptyList()
-        doctorRecords = emptyList()
-        pendingDoctors = emptyList()
-        securityAlerts = emptyList()
-        integrityResult = null
-        integritySummary = ""
-        lastSyncAt = 0L
+        if (api.logout("Bearer $access").code() == 401 && refresh != null) {
+          api.logout("Bearer " + api.refresh(RefreshBody(refresh)).accessToken)
+        }
+      } catch (error: Exception) {
+        // The login is already gone from this phone even when the server cannot be told.
       }
     }
   }
@@ -294,7 +326,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
   private fun restoreSession() {
     if (tokenStore.read() == null) return
     restoring = true
-    scope.launch {
+    scope.launch(sessionJob) {
       loading = true
       try {
         while (true) {
@@ -302,9 +334,10 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
             applyUser(api.me())
             authenticated = true
             markOnline()
-            loadRemoteData(quiet = true)
+            loadRemoteData(quiet = true, wait = true)
             break
           } catch (error: Exception) {
+            rethrowCancellation(error)
             if (isNetworkError(error) && tokenStore.read() != null) {
               // No network is not an expired login: keep the saved login and try again (BS2-02).
               if (!reconnecting) toast = "Không kết nối được máy chủ · MediPass sẽ tự vào lại khi có mạng"
@@ -374,15 +407,19 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     guarded("createShare") {
       try {
         requireRole("PATIENT")
-        val created = api.createShare(CreateShareBody(scopes, durationMinutes, allowNotes))
-        created.token?.let { code -> tokenStore.saveShareCode(created.id, code, created.qrExpiresAtEpochMs) }
-        dismissedShareId = null
-        share = created.toSession()
-        accessRequest = false
+        // Not while a poll runs: its older answer would erase the new QR, and the code is sent only once (BN2-10).
+        syncMutex.withLock {
+          val created = api.createShare(CreateShareBody(scopes, durationMinutes, allowNotes))
+          created.token?.let { code -> tokenStore.saveShareCode(created.id, code, created.qrExpiresAtEpochMs) }
+          dismissedShareId = null
+          share = created.toSession()
+          accessRequest = false
+        }
         toast = "Mã chia sẻ đã được máy chủ tạo · token chỉ trả một lần"
         // The QR is on screen already; refresh in the background so "Hủy mã QR" works at once.
-        scope.launch { loadRemoteData(quiet = true) }
+        scope.launch(sessionJob) { loadRemoteData(quiet = true, wait = true) }
       } catch (error: Exception) {
+        rethrowCancellation(error)
         toast = errorMessage(error, "Không tạo được phiên chia sẻ")
       }
     }
@@ -404,7 +441,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     }
     if (claiming) return
     claiming = true
-    scope.launch {
+    scope.launch(sessionJob) {
       var sent = false
       try {
         requireRole("DOCTOR")
@@ -418,6 +455,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         markOnline()
         toast = "Đã gửi yêu cầu · chờ bệnh nhân xác nhận trên điện thoại của họ"
       } catch (error: Exception) {
+        rethrowCancellation(error)
         toast = if (isNetworkError(error)) {
           // The code never reached the server, so it is still valid (BS2-04).
           online = false
@@ -438,7 +476,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     selectedShareId = shareId
     doctorRecords = emptyList()
     recordsShareId = null
-    scope.launch { loadSelectedRecords() }
+    scope.launch(sessionJob) { loadSelectedRecords() }
   }
 
   /** Doctor: (re)loads the records of the selected patient, waiting for a running sync instead of skipping. */
@@ -456,20 +494,23 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         recordsShareId = shareId
       }
     } catch (error: Exception) {
+      rethrowCancellation(error)
       toast = errorMessage(error, "Không tải được hồ sơ bệnh nhân")
     }
   }
 
-  fun approveAccess() {
-    val current = share ?: return
+  /** [shareId] is the request the patient was looking at when asked for the fingerprint, not whatever came later (BN2-12). */
+  fun approveAccess(shareId: String? = share?.id) {
+    if (shareId == null) return
     guarded("approveAccess") {
       try {
         requireRole("PATIENT")
-        api.decideShare(current.id, DecisionBody(true))
+        api.decideShare(shareId, DecisionBody(true))
         accessRequest = false
         toast = "Máy chủ đã cấp quyền trong phạm vi và thời hạn đã chọn"
-        loadRemoteData(quiet = true)
+        loadRemoteData(quiet = true, wait = true)
       } catch (error: Exception) {
+        rethrowCancellation(error)
         toast = errorMessage(error, "Không thể xác nhận yêu cầu")
       }
     }
@@ -483,8 +524,9 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         accessRequest = false
         share = current.copy(status = ShareStatus.REVOKED)
         toast = "Máy chủ đã ghi nhận từ chối"
-        loadRemoteData(quiet = true)
+        loadRemoteData(quiet = true, wait = true)
       } catch (error: Exception) {
+        rethrowCancellation(error)
         toast = errorMessage(error, "Không thể từ chối yêu cầu")
       }
     }
@@ -497,23 +539,27 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         requireRole("PATIENT")
         api.revokeShare(shareId)
         toast = "Đã thu hồi quyền xem của bác sĩ"
-        loadRemoteData(quiet = true)
+        loadRemoteData(quiet = true, wait = true)
       } catch (error: Exception) {
+        rethrowCancellation(error)
         toast = errorMessage(error, "Không thể thu hồi phiên")
       }
     }
   }
 
-  fun revokeShare() {
-    val current = share ?: return
+  fun revokeShare(shareId: String? = share?.id) {
+    if (shareId == null) return
     guarded("revokeShare") {
       try {
-        api.revokeShare(current.id)
-        accessRequest = false
-        share = current.copy(status = ShareStatus.REVOKED)
+        api.revokeShare(shareId)
+        share?.takeIf { it.id == shareId }?.let {
+          accessRequest = false
+          share = it.copy(status = ShareStatus.REVOKED)
+        }
         toast = "Quyền truy cập đã bị thu hồi trên máy chủ"
-        loadRemoteData(quiet = true)
+        loadRemoteData(quiet = true, wait = true)
       } catch (error: Exception) {
+        rethrowCancellation(error)
         toast = errorMessage(error, "Không thể thu hồi phiên")
       }
     }
@@ -531,13 +577,14 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
       return
     }
     noteSending = true
-    scope.launch {
+    scope.launch(sessionJob) {
       try {
         api.submitNote(target!!.id, NoteBody(note.trim()))
         toast = "Đã gửi ghi chú cho " + DoctorSessions.patientLabel(target) + " · chờ bệnh nhân duyệt"
         onSent()
         myNotes = api.myNotes().map { it.toNoteItem() }
       } catch (error: Exception) {
+        rethrowCancellation(error)
         toast = errorMessage(error, "Không gửi được ghi chú")
       } finally {
         noteSending = false
@@ -553,8 +600,9 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         pendingNote = null
         pendingNoteId = null
         toast = if (approved) "Ghi chú đã được duyệt và lưu vào hồ sơ" else "Đã từ chối ghi chú"
-        loadRemoteData(quiet = true)
+        loadRemoteData(quiet = true, wait = true)
       } catch (error: Exception) {
+        rethrowCancellation(error)
         toast = errorMessage(error, "Không xử lý được ghi chú")
       }
     }
@@ -565,8 +613,9 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
       try {
         api.decideDoctor(doctorId, DecisionBody(approved))
         toast = if (approved) "Máy chủ đã duyệt tài khoản bác sĩ" else "Máy chủ đã từ chối tài khoản bác sĩ"
-        loadRemoteData(quiet = true)
+        loadRemoteData(quiet = true, wait = true)
       } catch (error: Exception) {
+        rethrowCancellation(error)
         toast = errorMessage(error, "Không thể cập nhật tài khoản bác sĩ")
       }
     }
@@ -577,8 +626,9 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
       try {
         api.unlockAccount(accountId)
         toast = "Đã mở khóa tài khoản · người dùng đăng nhập lại được ngay"
-        loadRemoteData(quiet = true)
+        loadRemoteData(quiet = true, wait = true)
       } catch (error: Exception) {
+        rethrowCancellation(error)
         if (isNetworkError(error)) online = false
         toast = errorMessage(error, "Không mở khóa được tài khoản")
       }
@@ -596,6 +646,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
           auditEntries = api.myAudit().map { it.toAuditEntry() }
         }
       } catch (error: Exception) {
+        rethrowCancellation(error)
         toast = errorMessage(error, "Không kiểm tra được chuỗi HMAC")
       }
     }
@@ -617,8 +668,9 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         markOnline()
         toast = if (recordId == null) "Hồ sơ đã được lưu mã hóa trên máy chủ" else "Đã lưu thay đổi của hồ sơ"
         onSaved()
-        patientRecords = api.patientRecords().map { it.toPatientRecord() }
+        refreshPatientRecords()
       } catch (error: Exception) {
+        rethrowCancellation(error)
         if (isNetworkError(error)) online = false
         toast = errorMessage(error, "Không lưu được hồ sơ")
       }
@@ -636,16 +688,27 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         if (!response.isSuccessful && response.code() != 404) throw retrofit2.HttpException(response)
         toast = "Đã xóa hồ sơ"
         onDeleted()
-        patientRecords = api.patientRecords().map { it.toPatientRecord() }
+        refreshPatientRecords()
       } catch (error: Exception) {
+        rethrowCancellation(error)
         if (isNetworkError(error)) online = false
         toast = errorMessage(error, "Không xóa được hồ sơ")
       }
     }
   }
 
+  /** The change is already stored: a failed reload must not be reported as a failed save (BN2-13). */
+  private suspend fun refreshPatientRecords() {
+    try {
+      syncMutex.withLock { patientRecords = api.patientRecords().map { it.toPatientRecord() } }
+    } catch (error: Exception) {
+      rethrowCancellation(error)
+      if (isNetworkError(error)) online = false
+    }
+  }
+
   fun refreshDoctorRecords() {
-    scope.launch { loadSelectedRecords() }
+    scope.launch(sessionJob) { loadSelectedRecords() }
   }
 
   fun resolveToast() { toast = null }
@@ -669,8 +732,9 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
         dismissedShareId = current.id
         share = null
         toast = "Đã hủy mã QR · mã cũ không dùng được nữa"
-        loadRemoteData(quiet = true)
+        loadRemoteData(quiet = true, wait = true)
       } catch (error: Exception) {
+        rethrowCancellation(error)
         if (isNetworkError(error)) online = false
         toast = errorMessage(error, "Không hủy được mã QR")
       }
@@ -682,11 +746,13 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     val interval = if (online) 15_000L else 5_000L
     if (!authenticated || syncMutex.isLocked || now - lastSyncAt < interval) return
     lastSyncAt = now
-    scope.launch { loadRemoteData(quiet = true) }
+    scope.launch(sessionJob) { loadRemoteData(quiet = true) }
   }
 
-  private suspend fun loadRemoteData(quiet: Boolean) {
-    if (!authenticated || !syncMutex.tryLock()) return
+  /** [wait]: after an action, wait for a running poll instead of skipping, or its older answer stays on screen (BN2-10). */
+  private suspend fun loadRemoteData(quiet: Boolean, wait: Boolean = false) {
+    if (!authenticated) return
+    if (wait) syncMutex.lock() else if (!syncMutex.tryLock()) return
     try {
       when (authRole) {
         "PATIENT" -> {
@@ -697,7 +763,6 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
             ?.toSession(previous?.takeIf { it.id == latest.id }?.token ?: tokenStore.readShareCode(latest.id))
           if (latest?.status != "QR_READY") tokenStore.clearShareCode()
           // With several doctors allowed at once, every readable session must stay visible and revocable.
-          patientActiveShares = sessions.drop(1).filter { it.status == "ACTIVE" }.map { it.toSession() }
           val pending = api.pendingShare()
           val pendingDto = if (pending.isSuccessful) pending.body() else null
           accessRequest = pendingDto != null
@@ -706,6 +771,8 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
               .filter { it.isNotBlank() }.joinToString(" · ")
             share = pendingDto.toSession(previous?.takeIf { it.id == pendingDto.id }?.token)
           }
+          // Everything readable that is not the session on screen, also when a waiting request took its place (BN2-11).
+          patientActiveShares = sessions.filter { it.status == "ACTIVE" && it.id != share?.id }.map { it.toSession() }
           val note = api.pendingNotes().firstOrNull()
           pendingNote = note?.content
           pendingNoteId = note?.id
@@ -748,6 +815,7 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
       if (!quiet) lastSyncAt = System.currentTimeMillis()
       markOnline()
     } catch (error: Exception) {
+      rethrowCancellation(error)
       if (isNetworkError(error)) online = false
       if (!quiet || (error as? HttpException)?.code() == 401) toast = errorMessage(error, "Không tải được dữ liệu máy chủ")
     } finally {
