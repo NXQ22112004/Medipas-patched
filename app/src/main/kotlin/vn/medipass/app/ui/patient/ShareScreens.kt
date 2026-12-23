@@ -28,6 +28,7 @@ import vn.medipass.app.ui.theme.*
 
 @Composable
 internal fun AccessRequestCard(state: DemoAppState, onStepUp: (String, () -> Unit) -> Unit) {
+  val requestId = state.share?.id
   SoftCard(color = softAmber) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
       IconDisc(MediIcons.Stethoscope, labColor, ink)
@@ -41,7 +42,7 @@ internal fun AccessRequestCard(state: DemoAppState, onStepUp: (String, () -> Uni
     DecisionRow(
       reject = "Từ chối", accept = "Đồng ý", enabled = state.busy == null,
       onReject = { state.declineAccess() },
-      onAccept = { onStepUp("Xác nhận chia sẻ") { state.approveAccess() } }
+      onAccept = { onStepUp("Xác nhận chia sẻ") { state.approveAccess(requestId) } }
     )
   }
 }
@@ -254,7 +255,11 @@ internal fun OtherActiveSharesCard(state: DemoAppState, clock: Long) {
 @Composable
 internal fun ShareClosedScreen(session: ShareSession, header: @Composable ColumnScope.() -> Unit = {}, onNewSession: () -> Unit) {
   val title = when (session.status) {
-    ShareStatus.REVOKED -> "Bạn đã đóng phiên"
+    ShareStatus.REVOKED -> when (session.closeReason) {
+      "DOCTOR_DISABLED" -> "Phiên bị đóng vì tài khoản bác sĩ đã bị khóa"
+      "DECLINED" -> "Bạn đã từ chối yêu cầu"
+      else -> "Bạn đã đóng phiên"
+    }
     ShareStatus.EXPIRED -> "Phiên đã hết hạn"
     else -> "Mã QR đã hết hạn"
   }

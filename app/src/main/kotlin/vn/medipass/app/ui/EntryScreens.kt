@@ -63,12 +63,17 @@ internal fun DeviceIntegrityBanner(state: DeviceIntegrityState) {
     if (state.rooted) add("phát hiện quyền root")
     if (state.emulator) add("phát hiện môi trường giả lập")
   }.joinToString(" và ")
-  SoftCard(color = softAmber) {
-    Text("Kiểm tra toàn vẹn thiết bị", color = amber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-    Text("MediPass đã ${reasons}. Bản release sẽ khóa tạo phiên chia sẻ trên thiết bị này.", color = ink, fontSize = 14.sp)
-    if (BuildConfig.DEBUG) {
-      Text("Bản debug vẫn cho phép thử nghiệm trên thiết bị này.", color = mutedInk, fontSize = 13.sp)
-    }
+  Row(
+    Modifier.fillMaxWidth().background(softAmber).padding(horizontal = 20.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp)
+  ) {
+    Icon(MediIcons.Alert, null, Modifier.size(20.dp), tint = amber)
+    Text(
+      "MediPass đã ${reasons}. Bản release sẽ khóa tạo phiên chia sẻ trên thiết bị này." +
+        if (BuildConfig.DEBUG) " Bản debug vẫn cho phép thử nghiệm." else "",
+      color = ink, style = MaterialTheme.typography.bodySmall
+    )
   }
 }
 
@@ -155,13 +160,19 @@ internal fun LoginScreen(state: DemoAppState, modifier: Modifier = Modifier) {
               }
             )
           }
+          // The snackbar is behind this dialog, so the answer of the server is shown here as well (BN2-15).
+          state.toast?.let { Text(it, color = amber, fontSize = 14.sp) }
           if (otpRequested) Text("Mã được gửi tới email trên, thường trong vài giây; nếu chưa thấy hãy xem cả mục Spam/Quảng cáo. Mã dùng được 10 phút.", color = mutedInk, fontSize = 13.sp)
         }
       },
       confirmButton = {
         TextButton(onClick = {
-          state.registerAccount(email, otp, displayName, password, role, organization) { ok -> if (ok) registering = false }
-        }, enabled = otp.length == 6 && displayName.isNotBlank() && password.length >= 10) { Text("Đăng ký") }
+          state.registerAccount(email, otp, displayName, password, role, organization) { ok ->
+            if (ok) {
+              registering = false; otp = ""; otpRequested = false; otpCooldownUntil = 0L
+            }
+          }
+        }, enabled = state.busy == null && otp.length == 6 && displayName.isNotBlank() && password.length >= 10) { Text("Đăng ký") }
       },
       dismissButton = { TextButton(onClick = { registering = false }) { Text("Hủy") } }
     )

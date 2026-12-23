@@ -8,10 +8,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -146,14 +148,34 @@ fun MediPassApp(
     UserRole.ADMIN -> adminNav
   }
 
+  // A tab of the previous role ("Hồ sơ" after an admin signs in) falls back to the home tab.
+  val tab = destination.takeIf { wanted ->
+    navItems.any { it.title == wanted } || (role == UserRole.PATIENT && wanted == EMERGENCY_CARD)
+  } ?: "Tổng quan"
+  // Keeps what was typed on each tab while the app is locked or another tab is open (BN2-14), per account.
+  val tabStates = rememberSaveableStateHolder()
+  var signedInAs by remember { mutableStateOf("") }
+  LaunchedEffect(state.authenticated) {
+    if (state.authenticated) signedInAs = state.userEmail else if (signedInAs.isNotEmpty()) {
+      // Only on sign-out, never when the screen is torn down: Android reuses the saved state object on rotation, so
+      // clearing it there would also wipe what the user was typing.
+      (patientNav + doctorNav + adminNav).map { it.title }.plus(EMERGENCY_CARD).distinct().forEach { tabStates.removeState("$signedInAs|$it") }
+      signedInAs = ""
+      destination = "Tổng quan"
+      recordFilter = ALL_RECORDS
+    }
+  }
+
   MediPassTheme(palette) {
   Scaffold(
     containerColor = canvas,
-    snackbarHost = { SnackbarHost(hostState = snackbar) },
+    snackbarHost = { SnackbarHost(hostState = snackbar) { Snackbar(it, shape = RoundedCornerShape(20.dp), containerColor = ink, contentColor = Color.White) } },
     bottomBar = {
       if (state.authenticated && !locked) {
         NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
-          val current = navItems.firstOrNull { it.title == destination } ?: navItems.first()
+          // Five labels share the width, so with the largest system fonts they stop growing instead of being cut.
+          val labelSize = 12.sp * (1.1f / LocalDensity.current.fontScale).coerceAtMost(1f)
+          val current = navItems.firstOrNull { it.title == tab } ?: navItems.first()
           navItems.forEach { item ->
             NavigationBarItem(
               selected = item == current,
@@ -162,7 +184,7 @@ fun MediPassApp(
                 destination = item.title
               },
               icon = { Icon(item.icon, null, Modifier.size(24.dp)) },
-              label = { Text(item.title, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+              label = { Text(item.title, style = MaterialTheme.typography.labelSmall, fontSize = labelSize, maxLines = 1) },
               colors = NavigationBarItemDefaults.colors(
                 indicatorColor = palette.accent, selectedIconColor = ink, selectedTextColor = palette.deep,
                 unselectedIconColor = mutedInk, unselectedTextColor = mutedInk
@@ -239,15 +261,15 @@ fun MediPassApp(
         else -> null
       }
 
-      when (role) {
+      tabStates.SaveableStateProvider(state.userEmail + "|" + tab) { when (role) {
         UserRole.PATIENT -> PatientContent(
-          destination, state, clock, shareBlockMessage, recordFilter,
+          tab, state, clock, shareBlockMessage, recordFilter,
           onRecordFilter = { recordFilter = it },
           onDestination = { destination = it },
           onStepUp = onStepUp
         )
         UserRole.DOCTOR -> DoctorContent(
-          destination, state, clock,
+          tab, state, clock,
           onScan = {
             val options = ScanOptions()
               .setPrompt("Quét mã chia sẻ MediPass")
@@ -264,8 +286,8 @@ fun MediPassApp(
           },
           onDestination = { destination = it }
         )
-        UserRole.ADMIN -> AdminContent(destination, state, onStepUp)
-      }
+        UserRole.ADMIN -> AdminContent(tab, state, onStepUp)
+      } }
       }
     }
   }

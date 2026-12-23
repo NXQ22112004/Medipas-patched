@@ -8,9 +8,11 @@ import okhttp3.CertificatePinner
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import vn.medipass.app.BuildConfig
+import java.io.IOException
 
 object ApiProvider {
   @Volatile private var instance: MediPassApi? = null
@@ -76,8 +78,9 @@ object ApiProvider {
         val requestBuilder = chain.request().newBuilder()
           .header(DEVICE_HEADER, deviceId)
           .header(DEVICE_INFO_HEADER, deviceInfo)
-        tokenStore.read()?.let { token ->
-          requestBuilder.header("Authorization", "Bearer $token")
+        // Sign-out carries its own token: the saved one is already gone, or belongs to the next user.
+        if (chain.request().header("Authorization") == null) {
+          tokenStore.read()?.let { token -> requestBuilder.header("Authorization", "Bearer $token") }
         }
         chain.proceed(requestBuilder.build())
       }
@@ -85,7 +88,7 @@ object ApiProvider {
         override fun authenticate(route: okhttp3.Route?, response: Response): Request? =
           synchronized(refreshLock) {
             val path = response.request.url.encodedPath
-            if (path == "/api/auth/login" || path == "/api/auth/refresh") return@synchronized null
+            if (path == "/api/auth/login" || path == "/api/auth/refresh" || path == "/api/auth/logout") return@synchronized null
             if (responseCount(response) >= 2) return@synchronized null
 
             val currentAccessToken = tokenStore.read()
@@ -97,11 +100,16 @@ object ApiProvider {
             }
 
             val refreshToken = tokenStore.readRefreshToken() ?: return@synchronized null
-            val refreshed = runCatching {
+            val refreshed = try {
               runBlocking { refreshApi.refresh(RefreshBody(refreshToken)) }
-            }.getOrNull() ?: run {
-              tokenStore.clear()
-              return@synchronized null
+            } catch (error: Exception) {
+              if ((error as? HttpException)?.code() in 400..403) {
+                tokenStore.clear()
+                return@synchronized null
+              }
+              // Network down or server error: the login is still good, so keep it and report a network error.
+              // Clearing it here signed the user out whenever the signal dropped after 15 minutes (BN2-08).
+              throw error as? IOException ?: IOException("Session refresh failed", error)
             }
             if (refreshed.accessToken.isBlank() || refreshed.refreshToken.isBlank()) {
               tokenStore.clear()

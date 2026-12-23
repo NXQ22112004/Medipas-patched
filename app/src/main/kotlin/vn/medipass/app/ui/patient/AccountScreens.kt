@@ -29,7 +29,7 @@ internal fun AuditScreen(state: DemoAppState) {
     state.auditEntries.forEach { entry ->
       SoftCard {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          if (entry.actor == "Bạn") IconDisc(MediIcons.Person, LocalRolePalette.current.accent, ink, 40.dp)
+          if (entry.actor == "Bạn" || entry.actor == state.userName) IconDisc(MediIcons.Person, LocalRolePalette.current.accent, ink, 40.dp)
           else IconDisc(MediIcons.Eye, conditionColor, Color.White, 40.dp)
           Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(auditActionLabel(entry.action), color = ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -65,7 +65,10 @@ internal fun ProfileScreen(state: DemoAppState, onStepUp: (String, () -> Unit) -
         "Thu hồi phiên trên máy chủ",
         color = red,
         enabled = state.share?.status == ShareStatus.ACTIVE || state.share?.status == ShareStatus.WAITING_FOR_PATIENT || state.share?.status == ShareStatus.QR_READY
-      ) { onStepUp("Xác nhận thu hồi quyền truy cập") { state.revokeShare() } }
+      ) {
+        val shareId = state.share?.id
+        onStepUp("Xác nhận thu hồi quyền truy cập") { state.revokeShare(shareId) }
+      }
     }
     SoftCard(color = softAmber) {
       Text("Tài khoản máy chủ", color = ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)

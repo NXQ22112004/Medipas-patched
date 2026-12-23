@@ -415,6 +415,33 @@ class PatientAdminE2ETest {
 
   // =====================================================================================
   @Test
+  fun patientFoldersAndEmergencyCard() {
+    launch(); signIn(patientEmail, expect = "Chào")
+    waitForText("Amlodipine 5 mg")
+    // A folder on the home tab opens the records of that type only.
+    compose.onNodeWithText("Thuốc").tap()
+    check("G1", "Chạm bìa “Thuốc” ở Tổng quan: chỉ thấy hồ sơ thuốc", hasText("Amlodipine 5 mg") && !hasText("Tái khám tim mạch"), visibleTexts().take(400))
+    nav("Hồ sơ")
+    check("G2", "Bấm tab Hồ sơ: hiện lại tất cả hồ sơ", hasText("Amlodipine 5 mg") && hasText("Tái khám tim mạch"), visibleTexts().take(400))
+
+    nav("Tổng quan")
+    compose.onNodeWithText("Thẻ\nkhẩn cấp").tap()
+    check("G3", "Thẻ khẩn cấp hiện dị ứng, thuốc và bệnh nền", listOf("Penicillin", "Amlodipine 5 mg", "Tăng huyết áp").all { hasText(it) }, visibleTexts().take(400))
+    check("G4b", "Thẻ khẩn cấp không hiện xét nghiệm và lần khám", !hasText("Kết quả xét nghiệm") && !hasText("Tái khám tim mạch"))
+    val switches = compose.onAllNodesWithText("Thuốc đang dùng")
+    switches[switches.fetchSemanticsNodes().size - 1].tap()
+    check("G5b", "Tắt mục Thuốc: thuốc không còn trên thẻ", !hasText("Amlodipine 5 mg") && hasText("Penicillin"), visibleTexts().take(400))
+    scenario!!.recreate(); settle()
+    check("G6b", "Xoay máy: vẫn ở thẻ khẩn cấp, mục đã tắt vẫn tắt", hasText("Gọi cấp cứu 115") && !hasText("Amlodipine 5 mg"), visibleTexts().take(400))
+    relaunch()
+    if (seeText("Mở khóa", 15_000)) compose.onNodeWithText("Mở khóa").tap()
+    waitForText("Chào", 30_000)
+    compose.onNodeWithText("Thẻ\nkhẩn cấp").tap()
+    check("G7", "Mở lại app: lựa chọn trên thẻ được giữ", hasText("Penicillin") && !hasText("Amlodipine 5 mg"), visibleTexts().take(400))
+  }
+
+  // =====================================================================================
+  @Test
   fun patientShareFlow() {
     launch(); signIn(patientEmail, expect = "Chào")
     val patient = login(patientEmail)

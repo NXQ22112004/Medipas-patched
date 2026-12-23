@@ -1,5 +1,6 @@
 package vn.medipass.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,7 +58,7 @@ internal fun Page(
   Column(Modifier.fillMaxSize().background(canvas).verticalScroll(rememberScrollState())) {
     Column(
       Modifier.fillMaxWidth().background(palette.deep).padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 18.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp)
+      verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
       Text(title, color = Color.White, style = MaterialTheme.typography.headlineLarge)
       subtitle?.let { Text(it, color = palette.onDeepMuted, style = MaterialTheme.typography.bodyMedium) }
@@ -144,6 +145,7 @@ internal fun SecondaryAction(
     enabled = enabled,
     modifier = modifier.fillMaxWidth().heightIn(min = 50.dp),
     shape = RoundedCornerShape(25.dp),
+    border = BorderStroke(1.5.dp, if (enabled) color else disabledInk),
     colors = ButtonDefaults.outlinedButtonColors(contentColor = color)
   ) {
     Text(text, textAlign = TextAlign.Center)
@@ -209,7 +211,7 @@ internal fun MetricCard(label: String, value: String, icon: ImageVector, color: 
     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Icon(icon, null, Modifier.size(26.dp))
       Text(value, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+      Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
     }
   }
 }

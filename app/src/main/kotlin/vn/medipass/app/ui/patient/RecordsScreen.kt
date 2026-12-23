@@ -2,6 +2,8 @@ package vn.medipass.app.ui.patient
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,13 +21,16 @@ import vn.medipass.app.ui.theme.*
 internal const val ALL_RECORDS = "Tất cả"
 private const val TITLE_MAX = 160
 private const val CONTENT_MAX = 3000
+private const val EARLIEST_VISIT_MS = -2_208_988_800_000L // 01/01/1900
 private val viDate = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.forLanguageTag("vi")).apply { isLenient = false }
 
 /** Parses dd/MM/yyyy; null when empty, or Long.MIN_VALUE when the text is not a valid past date. */
 private fun parseVisitDate(text: String): Long? {
   if (text.isBlank()) return null
+  // "yyyy" alone also accepts 26 as the year 26 (BN2-07).
+  if (!Regex("""\d{1,2}/\d{1,2}/\d{4}""").matches(text.trim())) return Long.MIN_VALUE
   val parsed = runCatching { viDate.parse(text.trim())?.time }.getOrNull() ?: return Long.MIN_VALUE
-  return if (parsed > System.currentTimeMillis()) Long.MIN_VALUE else parsed
+  return if (parsed > System.currentTimeMillis() || parsed < EARLIEST_VISIT_MS) Long.MIN_VALUE else parsed
 }
 
 @Composable
@@ -129,6 +134,7 @@ internal fun RecordsScreen(state: DemoAppState, filter: String, onFilter: (Strin
           if (problem != null && (newTitle.isNotEmpty() || newContent.isNotEmpty() || visitDate.isNotEmpty())) {
             Text(problem, color = red, fontSize = 13.sp)
           }
+          state.toast?.let { Text(it, color = amber, fontSize = 13.sp) }
           if (state.busy == "saveRecord") Text("Đang lưu lên máy chủ…", color = mutedInk, fontSize = 13.sp)
         }
       },
@@ -162,7 +168,11 @@ internal fun RecordsScreen(state: DemoAppState, filter: String, onFilter: (Strin
 
 @Composable
 private fun TypeChip(label: String, color: Color, onColor: Color, selected: Boolean, onClick: () -> Unit) {
+  // Opened from a folder on the home tab, the chosen filter may start outside the screen.
+  val inView = remember { BringIntoViewRequester() }
+  LaunchedEffect(selected) { if (selected) inView.bringIntoView() }
   FilterChip(
+    modifier = Modifier.bringIntoViewRequester(inView),
     selected = selected,
     onClick = onClick,
     label = { Text(label, Modifier.padding(vertical = 8.dp)) },
@@ -182,7 +192,7 @@ private fun TimelineRow(record: PatientRecord, day: String, onEdit: () -> Unit, 
   Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     Column(Modifier.width(58.dp).padding(top = 4.dp)) {
       Text(day.take(2), color = ink, style = MaterialTheme.typography.headlineSmall)
-      Text("Tháng " + day.substring(3, 5).toInt(), color = mutedInk, fontSize = 12.sp, maxLines = 1)
+      Text("Tháng " + day.substring(3, 5).toInt(), color = mutedInk, fontSize = 12.sp, maxLines = 2)
     }
     Box(Modifier.width(44.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
       Box(Modifier.width(12.dp).fillMaxHeight().background(type.color))
@@ -200,7 +210,7 @@ private fun TimelineRow(record: PatientRecord, day: String, onEdit: () -> Unit, 
       record.facility?.takeIf { it.isNotBlank() }?.let { Text("Cơ sở: $it", color = mutedInk, fontSize = 13.sp) }
       record.clinician?.takeIf { it.isNotBlank() }?.let { Text("Bác sĩ: $it", color = mutedInk, fontSize = 13.sp) }
       // A record typed wrongly can be corrected or removed (BN-04).
-      Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+      Row(Modifier.offset(x = (-14).dp)) {
         TextButton(onClick = onEdit, contentPadding = PaddingValues(0.dp)) { Text("Sửa", color = ink) }
         TextButton(onClick = onDelete, contentPadding = PaddingValues(0.dp)) { Text("Xóa", color = red) }
       }

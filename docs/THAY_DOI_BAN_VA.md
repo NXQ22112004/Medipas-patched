@@ -57,3 +57,11 @@ Chưa xử lý (ưu tiên thấp): A07 (chỉ hiện một phiên), A08 (QR mấ
 - Unit test backend: 3/3 (đã cập nhật `AuditServiceTest` cho hàm khởi tạo mới).
 - `tests/api/flows.py`: 73/73 (bản gốc: 38/73).
 - `tests/api/edge.py`: 18/19 (bản gốc: 8/20).
+
+## Giao diện mới (nhánh `giao-dien-moi`, không đổi máy chủ)
+
+- Mỗi loại hồ sơ có một màu, dùng thống nhất ở Tổng quan, Hồ sơ, Chia sẻ và màn hình bác sĩ. Mỗi vai trò có màu đầu trang riêng: bệnh nhân xanh lá, bác sĩ xanh dương, admin tím.
+- Tổng quan là chồng bìa hồ sơ, chạm vào bìa để mở đúng loại. Hồ sơ là dòng thời gian theo ngày khám.
+- Thẻ khẩn cấp (dị ứng, thuốc, bệnh nền) nằm sau khóa ứng dụng. Chỉ lựa chọn bật/tắt từng mục được lưu trên máy, không lưu nội dung hồ sơ.
+- `MediPassApp.kt` được tách theo vai trò vào `ui/patient`, `ui/doctor`, `ui/admin`. Màu và font sửa ở `ui/theme`, tên và màu loại hồ sơ ở `ui/components/RecordTypes.kt` (trường `scope` phải khớp với máy chủ).
+- Font Baloo 2 và Be Vietnam Pro dùng giấy phép OFL, xem `docs/fonts`.

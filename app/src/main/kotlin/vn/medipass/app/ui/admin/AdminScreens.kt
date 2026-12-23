@@ -34,7 +34,7 @@ internal fun AdminHome(state: DemoAppState, onStepUp: (String, () -> Unit) -> Un
       if (pendingDoctor == null) {
         Text("Không có tài khoản bác sĩ chờ duyệt.", color = mutedInk, fontSize = 14.sp)
       } else {
-        SettingRow(pendingDoctor.displayName, pendingDoctor.email)
+        SettingRow(pendingDoctor.email, pendingDoctor.displayName)
         // Reject next to approve, so a fake doctor can be turned away from the home screen too (AD-06).
         DecisionRow(
           reject = "Từ chối", accept = "Duyệt tài khoản bác sĩ", enabled = state.busy == null,
