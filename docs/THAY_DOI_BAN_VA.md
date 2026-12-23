@@ -22,14 +22,14 @@ Chưa xử lý (cần đổi thiết kế): **L12**, thông tin thiết bị do 
 
 ### Lần kiểm thử 23/12/2026 (bệnh nhân, admin, đăng ký)
 
-Mọi lỗi dưới đây được tái hiện trên máy chủ đang chạy thật trước khi sửa và kiểm tra lại sau khi sửa bằng `tests/api/patient_admin_races.py`.
+Các lỗi dưới đây được tái hiện trên máy chủ đang chạy thật trước khi sửa (trừ phần ghi rõ ở BN2-02) và kiểm tra lại sau khi sửa. Script: `tests/api/patient_admin_races.py`.
 
 | Mã | Vấn đề | Sửa | Tệp |
 | --- | --- | --- | --- |
 | OTP-03 | Chưa cấu hình SMTP nhưng máy chủ vẫn báo “đã gửi mã” (202), thư không bao giờ tới | Kiểm tra cấu hình, trả 503 “Máy chủ chưa cấu hình gửi email” | `MailDispatcher` |
 | OTP-04 | Thư đầu tiên sau khi khởi động mất gần 10 giây trên Windows do Java tra tên máy | Đặt sẵn tên máy và địa chỉ gửi cho thư viện mail | `application-local/prod.properties` |
 | BN2-01 | Dò được email đã có tài khoản: xin OTP 2 lần, nhập sai mã, hoặc đo thời gian | Email đã có và chưa có đi cùng một đường xử lý | `RegistrationService` |
-| BN2-02 | Đăng ký hoặc đoán OTP song song không được xếp hàng | Khóa dòng OTP khi xử lý | `RegistrationService` |
+| BN2-02 | Đoán OTP song song vượt được giới hạn 5 lần (đã tái hiện); đăng ký 2 lần cùng lúc không được xếp hàng (chỉ đọc mã) | Khóa dòng OTP khi xử lý | `RegistrationService` |
 | BN2-03 | Mật khẩu dài hơn 72 byte gây lỗi 500 | Báo lỗi 400 rõ ràng | `RegistrationService` |
 | BN2-04 | Thu hồi hoặc Từ chối trùng lúc Đồng ý: báo thành công nhưng phiên vẫn mở | Khóa dòng phiên chia sẻ | `ShareService` |
 | BN2-05 | Duyệt ghi chú 2 lần cùng lúc tạo 2 hồ sơ | Khóa dòng ghi chú | `ShareService` |
