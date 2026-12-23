@@ -5,6 +5,7 @@ import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.PUT
 import retrofit2.http.GET
+import retrofit2.http.Header
 import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
@@ -26,7 +27,7 @@ interface MediPassApi {
   suspend fun me(): UserDto
 
   @POST("api/auth/logout")
-  suspend fun logout(): retrofit2.Response<Unit>
+  suspend fun logout(@Header("Authorization") authorization: String): Response<Unit>
 
   @GET("api/records")
   suspend fun patientRecords(): List<HealthRecordDto>
