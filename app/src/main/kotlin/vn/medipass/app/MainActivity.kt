@@ -36,7 +36,8 @@ class MainActivity : FragmentActivity() {
     // be demonstrated on a projector or recorded (BS-02).
     if (!BuildConfig.DEBUG) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     window.decorView.filterTouchesWhenObscured = true
-    enableEdgeToEdge()
+    // The header is dark in every role, so the clock and battery icons on it must be light.
+    enableEdgeToEdge(statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
 
     Thread({
       val result = DeviceIntegrity.detect(applicationContext)
