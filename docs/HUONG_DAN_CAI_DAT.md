@@ -133,6 +133,8 @@ Không có SMTP thì máy chủ vẫn chạy bình thường, chỉ có nút “
    .\gradlew.bat :backend:bootRun
    ```
 
+> **Thư OTP tới chậm?** Từ bản sửa OTP-01/OTP-02, máy chủ trả lời app ngay (dưới 1 giây) rồi mới gửi thư ở chế độ nền, nên ô nhập mã luôn hiện và app không bị treo. Thời gian thư tới hộp thư là do Gmail quyết định (thường vài giây, đôi khi 1–2 phút) và thư có thể rơi vào mục **Spam/Quảng cáo**. Nếu Gmail từ chối gửi (sai App Password…), máy chủ ghi `Mail sending failed` trong log và cho bấm gửi lại ngay. Có thể chỉnh thời gian chờ SMTP bằng `MEDIPASS_SMTP_CONNECT_TIMEOUT_MS` (mặc định 10000) và `MEDIPASS_SMTP_TIMEOUT_MS` (mặc định 30000).
+
 ---
 
 ## Bước 6. Cài Android Studio và chạy ứng dụng
@@ -318,14 +320,14 @@ Tên các bài: `cameraButtonScanResultAndBackground`, `rotationKeepsWhatTheDoct
 > Máy chủ giới hạn mỗi bác sĩ **10 lần nhập sai mã mỗi phút** (`app.security.claim-failures-per-minute`). Chạy `doctor_edge.py` xong, cần chờ 1 phút trước khi chạy bài giao diện với cùng bác sĩ.
 
 ### 8.7. Bệnh nhân và admin: mọi màn hình, xoay máy, mở lại app, mất mạng, bấm 2 lần
-Bài `PatientAdminE2ETest` (6 bài) chạy app thật trên Robolectric với máy chủ thật, giống 8.6. Bài đăng ký đọc mã OTP từ hộp thư `aiosmtpd`, nên cần thêm biến `MEDIPASS_E2E_MAILBOX`. Mỗi bài nên chạy trên **dữ liệu sạch** (xóa `backend/data`, khởi động lại máy chủ):
+Bài `PatientAdminE2ETest` (8 bài) chạy app thật trên Robolectric với máy chủ thật, giống 8.6. Bài đăng ký đọc mã OTP từ hộp thư `aiosmtpd`, nên cần thêm biến `MEDIPASS_E2E_MAILBOX`. Mỗi bài nên chạy trên **dữ liệu sạch** (xóa `backend/data`, khởi động lại máy chủ):
 ```powershell
 $env:MEDIPASS_E2E_BASE_URL="http://localhost:8081/"
 $env:MEDIPASS_E2E_PATIENT2="le.thi.hai@test.vn:matkhau-cua-ban"
 $env:MEDIPASS_E2E_MAILBOX="E:/mail/box"
 .\gradlew.bat :app:testDebugUnitTest --tests "*PatientAdminE2ETest.patientShareFlow"
 ```
-Tên các bài: `patientEveryScreenSpeaksVietnamese`, `patientRecords`, `patientShareFlow`, `patientOfflineAndReopen`, `patientRegistrationAndLogout`, `adminEveryScreen`. Kiểm thử máy chủ tương ứng: `python patient_admin_flows.py` (49 ca).
+Tên các bài: `patientEveryScreenSpeaksVietnamese`, `patientRecords`, `patientShareFlow`, `patientOfflineAndReopen`, `patientRegistrationAndLogout`, `doctorRegistrationWithOtp`, `registrationOtpOffline`, `adminEveryScreen`. Kiểm thử máy chủ tương ứng: `python patient_admin_flows.py` (49 ca).
 
 > Robolectric không vẽ cửa sổ hộp thoại, nên bài kiểm thử tự đo và vẽ lại hộp thoại trước mỗi bước (hàm `pump()`); nếu viết bài mới có hộp thoại, hãy dùng các hàm trợ giúp có sẵn trong file.
 
@@ -388,6 +390,8 @@ Dùng bảng này để nhóm tự xác nhận từng lỗi đã được sửa.
 | CH-02 | Máy không vân tay / không mã khóa bị kẹt | Máy ảo chỉ đặt mã PIN → Tạo QR; máy không đặt gì → màn hình khóa | Mã PIN dùng được cho thao tác nhạy cảm (Android 11+); màn hình khóa có *Đăng nhập lại bằng mật khẩu* |
 | CH-03 | Cả phòng khám chung wifi bị chặn | Nhiều máy tự làm mới phiên | Làm mới phiên không còn bị tính vào giới hạn đăng nhập |
 | MC-01 | Nhiều người lưu cùng lúc làm máy chủ nghẽn | `edge.py` ca `EDGE-CHAIN-RACE` (20 luồng ghi cùng lúc) | Xong trong vài giây, chuỗi HMAC hợp lệ. Số đường nối CSDL (`MEDIPASS_DB_POOL`, mặc định 50) phải lớn hơn số luồng xử lý (`MEDIPASS_HTTP_THREADS`, mặc định 40) |
+| OTP-01 | Không thấy ô nhập mã OTP khi đăng ký | *Tạo tài khoản mới* (cả Bệnh nhân và Bác sĩ) | Ô “Mã OTP email (6 số)” hiện ngay khi mở hộp thoại; bấm *Gửi mã OTP* thì nút chuyển sang “Gửi lại mã sau …s”; mất mạng thì báo lỗi và cho gửi lại ngay |
+| OTP-02 | Bấm gửi OTP phải chờ lâu, mã tới chậm | Bấm *Gửi mã OTP* | Máy chủ trả lời dưới 1 giây, thư gửi ở chế độ nền; nếu SMTP lỗi thì gửi lại được ngay, không bị chặn 60 giây |
 | BN2 | Bấm 2 lần ở Lưu / Đồng ý / Duyệt / Thu hồi / Mở khóa | Bấm thật nhanh 2 lần | Máy chủ nhận đúng 1 yêu cầu, không báo lỗi giả |
 ---
 
@@ -405,6 +409,7 @@ Dùng bảng này để nhóm tự xác nhận từng lỗi đã được sửa.
 | Lỗi 500 khi lưu hồ sơ dài | Còn CSDL tạo từ bản gốc | Tắt máy chủ, xóa `backend\data`, chạy lại |
 | Đăng nhập trả **429** | Vượt giới hạn tần suất | Chờ 1 phút, hoặc đặt `MEDIPASS_AUTH_RATE_LIMIT` lớn hơn khi kiểm thử |
 | Đăng nhập demo sai dù đúng mật khẩu | Đã nhập sai 5 lần nên tài khoản bị khóa 15 phút | Chờ 15 phút hoặc xóa `backend\data` |
+| Thư OTP không tới | Sai cấu hình SMTP/App Password, hoặc thư vào Spam | Xem log máy chủ có `Mail sending failed`; kiểm tra mục Spam; xem Bước 5 |
 | Không hiện hộp thoại vân tay | Máy ảo chưa có PIN/vân tay | Làm Bước 6.4 |
 
 ---

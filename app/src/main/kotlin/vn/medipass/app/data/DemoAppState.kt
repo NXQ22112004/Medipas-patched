@@ -217,16 +217,21 @@ class DemoAppState(context: Context, private val scope: CoroutineScope) {
     }
   }
 
-  fun sendRegistrationOtp(email: String, onResult: (Boolean) -> Unit = {}) {
+  fun sendRegistrationOtp(email: String, onResult: (OtpSendResult) -> Unit = {}) {
     scope.launch {
       try {
         val response = api.sendRegistrationOtp(SendOtpBody(email.trim()))
         if (!response.isSuccessful) throw HttpException(response)
-        toast = "Mã OTP đã được gửi nếu email hợp lệ"
-        onResult(true)
+        toast = "Đã gửi yêu cầu · mã OTP sẽ tới email trong giây lát"
+        onResult(OtpSendResult.SENT)
       } catch (error: Exception) {
-        toast = errorMessage(error, "Không gửi được OTP · kiểm tra cấu hình SMTP")
-        onResult(false)
+        if (error is HttpException && error.code() == 429) {
+          toast = "Mã vừa được gửi · hãy kiểm tra email (cả mục Spam) hoặc chờ 1 phút để gửi lại"
+          onResult(OtpSendResult.WAIT)
+        } else {
+          toast = errorMessage(error, "Không gửi được OTP · kiểm tra kết nối hoặc cấu hình SMTP")
+          onResult(OtpSendResult.FAILED)
+        }
       }
     }
   }
@@ -879,3 +884,5 @@ fun auditActionLabel(action: String): String = when (action) {
   "DEMO_DATA_SEEDED" -> "Tạo dữ liệu mẫu"
   else -> action.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
+
+enum class OtpSendResult { SENT, WAIT, FAILED }

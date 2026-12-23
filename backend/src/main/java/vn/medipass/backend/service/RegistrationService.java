@@ -6,8 +6,6 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,18 +25,18 @@ public class RegistrationService {
     private final EmailOtpChallengeRepository challenges;
     private final AccountRepository accounts;
     private final PasswordEncoder passwords;
-    private final ObjectProvider<JavaMailSender> mail;
+    private final MailDispatcher mailer;
     private final AuditService audit;
     private final SecureRandom random = new SecureRandom();
     private final String from;
 
     public RegistrationService(EmailOtpChallengeRepository challenges, AccountRepository accounts,
-                               PasswordEncoder passwords, ObjectProvider<JavaMailSender> mail, AuditService audit,
+                               PasswordEncoder passwords, MailDispatcher mailer, AuditService audit,
                                @Value("${app.mail.from:noreply@localhost}") String from) {
         this.challenges = challenges;
         this.accounts = accounts;
         this.passwords = passwords;
-        this.mail = mail;
+        this.mailer = mailer;
         this.audit = audit;
         this.from = from;
     }
@@ -46,6 +44,9 @@ public class RegistrationService {
     @Transactional(noRollbackFor = ResponseStatusException.class)
     public void sendOtp(ApiDtos.SendOtpRequest request) {
         String email = normalize(request.email());
+        if (!mailer.configured()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Máy chủ chưa cấu hình gửi email");
+        }
         if (accounts.findByEmailIgnoreCase(email).isPresent()) {
             // Do not reveal that the address is registered: answer like a normal request and tell the owner by e-mail.
             sendQuietly(email, "Thông báo MediPass",
@@ -69,14 +70,12 @@ public class RegistrationService {
         message.setTo(email);
         message.setSubject("Mã xác minh MediPass");
         message.setText("Mã xác minh của bạn là " + code + ". Mã hết hạn sau 10 phút.");
-        try {
-            JavaMailSender sender = mail.getIfAvailable();
-            if (sender == null) throw new IllegalStateException("SMTP chưa cấu hình");
-            sender.send(message);
-        } catch (RuntimeException exception) {
-            challenges.delete(challenge);
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Không gửi được email xác minh");
-        }
+        // Sent in the background after commit (OTP-02). If the mail server refuses it, the challenge is removed
+        // so the user can ask again at once instead of waiting for the resend delay.
+        String codeHash = challenge.codeHash;
+        mailer.sendAfterCommit(message, () -> challenges.findById(email)
+            .filter(saved -> codeHash.equals(saved.codeHash))
+            .ifPresent(challenges::delete));
     }
 
     @Transactional(noRollbackFor = ResponseStatusException.class)
@@ -122,18 +121,12 @@ public class RegistrationService {
     }
 
     private void sendQuietly(String to, String subject, String text) {
-        JavaMailSender sender = mail.getIfAvailable();
-        if (sender == null) return;
-        try {
-            SimpleMailMessage message = new SimpleMailMessage();
-            message.setFrom(from);
-            message.setTo(to);
-            message.setSubject(subject);
-            message.setText(text);
-            sender.send(message);
-        } catch (RuntimeException ignored) {
-            // Best effort notice only.
-        }
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setFrom(from);
+        message.setTo(to);
+        message.setSubject(subject);
+        message.setText(text);
+        mailer.sendAfterCommit(message, null);
     }
 
     private static String normalize(String email) {

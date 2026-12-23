@@ -86,6 +86,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
 import vn.medipass.app.data.DemoAppState
 import vn.medipass.app.data.DoctorSessions
+import vn.medipass.app.data.OtpSendResult
 import androidx.lifecycle.viewmodel.compose.viewModel
 import vn.medipass.app.data.ShareSession
 import vn.medipass.app.data.ShareStatus
@@ -395,6 +396,16 @@ private fun LoginScreen(state: DemoAppState, modifier: Modifier = Modifier) {
   var role by rememberSaveable { mutableStateOf("PATIENT") }
   var organization by rememberSaveable { mutableStateOf("") }
   var otpRequested by rememberSaveable { mutableStateOf(false) }
+  var otpSending by remember { mutableStateOf(false) }
+  var otpCooldownUntil by rememberSaveable { mutableStateOf(0L) }
+  var now by remember { mutableStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(otpCooldownUntil) {
+    now = System.currentTimeMillis()
+    while (now < otpCooldownUntil) {
+      delay(1_000)
+      now = System.currentTimeMillis()
+    }
+  }
   Column(
     modifier = modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -432,8 +443,30 @@ private fun LoginScreen(state: DemoAppState, modifier: Modifier = Modifier) {
             FilterChip(selected = role == "DOCTOR", onClick = { role = "DOCTOR" }, label = { Text("Bác sĩ") })
           }
           if (role == "DOCTOR") OutlinedTextField(value = organization, onValueChange = { organization = it }, label = { Text("Cơ sở công tác") }, singleLine = true)
-          if (otpRequested) OutlinedTextField(value = otp, onValueChange = { otp = it.filter(Char::isDigit).take(6) }, label = { Text("Mã OTP email") }, singleLine = true)
-          TextButton(onClick = { state.sendRegistrationOtp(email) { ok -> if (ok) otpRequested = true } }, enabled = email.contains("@")) { Text(if (otpRequested) "Gửi lại mã OTP" else "Gửi mã OTP") }
+          // OTP field is always visible (OTP-01): users must not depend on a slow mail server before they can see where the code goes.
+          OutlinedTextField(value = otp, onValueChange = { otp = it.filter(Char::isDigit).take(6) }, label = { Text("Mã OTP email (6 số)") }, singleLine = true)
+          val secondsLeft = ((otpCooldownUntil - now) / 1000).coerceAtLeast(0)
+          TextButton(
+            onClick = {
+              otpSending = true
+              otpRequested = true
+              state.sendRegistrationOtp(email) { result ->
+                otpSending = false
+                if (result != OtpSendResult.FAILED) otpCooldownUntil = System.currentTimeMillis() + 60_000L
+              }
+            },
+            enabled = email.contains("@") && !otpSending && secondsLeft == 0L
+          ) {
+            Text(
+              when {
+                otpSending -> "Đang gửi mã OTP…"
+                secondsLeft > 0 -> "Gửi lại mã sau ${secondsLeft}s"
+                otpRequested -> "Gửi lại mã OTP"
+                else -> "Gửi mã OTP"
+              }
+            )
+          }
+          if (otpRequested) Text("Mã được gửi tới email trên, thường trong vài giây; nếu chưa thấy hãy xem cả mục Spam/Quảng cáo. Mã dùng được 10 phút.", color = mutedInk, fontSize = 11.sp, lineHeight = 15.sp)
         }
       },
       confirmButton = {

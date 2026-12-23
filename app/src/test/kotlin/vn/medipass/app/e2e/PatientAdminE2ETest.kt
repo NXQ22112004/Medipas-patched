@@ -2,6 +2,7 @@ package vn.medipass.app.e2e
 
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -548,36 +549,7 @@ class PatientAdminE2ETest {
   // =====================================================================================
   @Test
   fun patientRegistrationAndLogout() {
-    val mailbox = System.getenv("MEDIPASS_E2E_MAILBOX")
-    assumeTrue("MEDIPASS_E2E_MAILBOX not set", mailbox != null)
-    launch()
-    waitForText("Tạo tài khoản mới", 15_000)
-    compose.onNodeWithText("Tạo tài khoản mới").performClick()
-    settle()
-    val email = "bn.e2e.${System.currentTimeMillis() % 1000000}@test.vn"
-    type("Họ và tên", "Phạm Thị Tư")
-    type("Email", email)
-    type("Mật khẩu (ít nhất 10 ký tự)", "matkhau-123456")
-    scenario!!.recreate(); settle()
-    check("G1", "Xoay máy khi đang đăng ký: hộp thoại và chữ vẫn còn", hasText("Đăng ký MediPass") && hasText("Phạm Thị Tư"), visibleTexts().take(300))
-    if (!hasText("Đăng ký MediPass")) {
-      compose.onNodeWithText("Tạo tài khoản mới").performClick()
-      type("Họ và tên", "Phạm Thị Tư"); type("Email", email); type("Mật khẩu (ít nhất 10 ký tự)", "matkhau-123456")
-    }
-    compose.onNodeWithText("Gửi mã OTP").performClick()
-    waitForText("Mã OTP email", 20_000)
-    Thread.sleep(1500)
-    val code = java.io.File(mailbox, "new").listFiles().orEmpty().sortedBy { it.lastModified() }
-      .map { it.readText() }.lastOrNull { it.contains(email) }?.let { Regex("\\b(\\d{6})\\b").findAll(it.substringAfter("\n\n")).lastOrNull()?.value }
-    check("G-pre", "Nhận được mã OTP qua email (chuẩn bị)", code != null)
-    type("Mã OTP email", "000000".takeIf { code == "000000" } ?: (if (code!!.startsWith("1")) "2" else "1") + code.drop(1))
-    compose.onAllNodesWithText("Đăng ký")[compose.onAllNodesWithText("Đăng ký").fetchSemanticsNodes().size - 1].performClick()
-    val wrong = messagesDuring(5_000)
-    check("G2", "Nhập sai OTP: hộp thoại giữ nguyên, báo lỗi tiếng Việt", hasText("Đăng ký MediPass") && wrong.isNotEmpty() && wrong.none { Regex("[A-Z]{4,}").containsMatchIn(it) }, wrong.toString())
-    val otpField = field("Mã OTP email"); val last = otpField.fetchSemanticsNodes().size - 1
-    otpField[last].performTextClearance(); otpField[last].performTextInput(code!!)
-    compose.onAllNodesWithText("Đăng ký")[compose.onAllNodesWithText("Đăng ký").fetchSemanticsNodes().size - 1].performClick()
-    check("G3", "Nhập đúng OTP: đăng ký thành công", seeText("Đăng ký thành công", 20_000), visibleTexts().take(200))
+    val email = registerThroughDialog("PATIENT", "Phạm Thị Tư", prefix = "G") ?: return
     // the login form keeps the email; type the password and sign in
     signInAfterRegistration(email)
     check("G4", "Tài khoản mới đăng nhập được, trang chủ trống có hướng dẫn", hasText("Chưa có hồ sơ"), visibleTexts().take(300))
@@ -588,6 +560,84 @@ class PatientAdminE2ETest {
     check("G5", "Đăng xuất: về màn hình đăng nhập", seeText("Tạo tài khoản mới", 20_000), visibleTexts().take(200))
     relaunch()
     check("G6", "Đăng xuất rồi mở lại app: vẫn ở màn hình đăng nhập", seeText("Tạo tài khoản mới", 15_000) && !hasText("Chào"), visibleTexts().take(200))
+  }
+
+  @Test
+  fun doctorRegistrationWithOtp() {
+    val email = registerThroughDialog("DOCTOR", "Bác sĩ Đỗ Văn Năm", prefix = "R") ?: return
+    check("R-doc1", "Đăng ký bác sĩ: báo chờ admin duyệt", hasText("chờ admin duyệt") || state().toast.orEmpty().contains("chờ admin duyệt"), visibleTexts().take(200))
+    val (code, body) = http("POST", "/api/auth/login", body = JSONObject().put("email", email).put("password", "matkhau-123456"))
+    check("R-doc2", "Bác sĩ mới chưa được duyệt: chưa đăng nhập được", code == 403, "$code $body")
+    val admin = login(adminEmail)
+    val pending = array(http("GET", "/api/admin/doctors", admin)).firstOrNull { it.getString("email") == email }
+    check("R-doc3", "Admin thấy bác sĩ mới ở trạng thái chờ duyệt, kèm cơ sở công tác", pending?.getString("status") == "PENDING" && pending.optString("organization").contains("Bệnh viện E2E"), pending.toString())
+  }
+
+  /** Opens the registration dialog, checks the OTP field, sends the code, reads it from the mailbox and registers. */
+  private fun registerThroughDialog(role: String, name: String, prefix: String): String? {
+    val mailbox = System.getenv("MEDIPASS_E2E_MAILBOX")
+    assumeTrue("MEDIPASS_E2E_MAILBOX not set", mailbox != null)
+    launch()
+    waitForText("Tạo tài khoản mới", 15_000)
+    compose.onNodeWithText("Tạo tài khoản mới").performClick()
+    settle()
+    val email = "${role.lowercase()}.e2e.${System.currentTimeMillis() % 1000000}@test.vn"
+    check("$prefix-otp0", "Mở hộp thoại đăng ký ($role): ô nhập mã OTP hiện ngay", field("Mã OTP email").fetchSemanticsNodes().isNotEmpty(), visibleTexts().take(300))
+    type("Họ và tên", name)
+    type("Email", email)
+    type("Mật khẩu (ít nhất 10 ký tự)", "matkhau-123456")
+    if (role == "DOCTOR") {
+      compose.onNodeWithText("Bác sĩ").performClick(); settle()
+      type("Cơ sở công tác", "Bệnh viện E2E")
+    }
+    scenario!!.recreate(); settle()
+    check("${prefix}1", "Xoay máy khi đang đăng ký: hộp thoại và chữ vẫn còn", hasText("Đăng ký MediPass") && hasText(name), visibleTexts().take(300))
+    if (!hasText("Đăng ký MediPass")) return null
+    val inbox = java.io.File(mailbox, "new")
+    val before = inbox.listFiles().orEmpty().map { it.name }.toSet()
+    val clickedAt = System.currentTimeMillis()
+    compose.onNodeWithText("Gửi mã OTP").performClick()
+    val answered = seeText("Gửi lại mã sau", 10_000)
+    val answerMs = System.currentTimeMillis() - clickedAt
+    println("TIMING|$prefix|server answered OTP request in $answerMs ms")
+    check("$prefix-otp1", "Bấm Gửi mã OTP: máy chủ trả lời ngay (dưới 3 giây), nút chuyển sang đếm ngược", answered && answerMs < 3_000, "$answerMs ms; " + visibleTexts().take(200))
+    check("$prefix-otp2", "Sau khi gửi: có hướng dẫn xem cả mục Spam", hasText("Spam"))
+    check("$prefix-otp3", "Trong 60 giây không bấm gửi lại được (tránh bấm liên tục)", compose.onAllNodes(hasText("Gửi lại mã sau", substring = true) and isEnabled()).fetchSemanticsNodes().isEmpty())
+    var code: String? = null
+    while (code == null && System.currentTimeMillis() - clickedAt < 60_000) {
+      code = inbox.listFiles().orEmpty().filter { it.name !in before }.map { it.readText() }.lastOrNull { it.contains(email) }
+        ?.let { Regex("\\b(\\d{6})\\b").findAll(it.substringAfter("\n\n")).lastOrNull()?.value }
+      if (code == null) settle(200)
+    }
+    println("TIMING|$prefix|mail with the code arrived ${System.currentTimeMillis() - clickedAt} ms after the click")
+    check("$prefix-pre", "Nhận được mã OTP qua email", code != null)
+    scenario!!.recreate(); settle()
+    check("$prefix-otp4", "Xoay máy sau khi gửi mã: ô OTP và đếm ngược vẫn còn", field("Mã OTP email").fetchSemanticsNodes().isNotEmpty() && hasText("Gửi lại mã sau"), visibleTexts().take(300))
+    type("Mã OTP email", if (code!!.startsWith("1")) "2" + code.drop(1) else "1" + code.drop(1))
+    compose.onAllNodesWithText("Đăng ký")[compose.onAllNodesWithText("Đăng ký").fetchSemanticsNodes().size - 1].performClick()
+    val wrong = messagesDuring(5_000)
+    check("${prefix}2", "Nhập sai OTP: hộp thoại giữ nguyên, báo lỗi tiếng Việt", hasText("Đăng ký MediPass") && wrong.isNotEmpty() && wrong.none { Regex("[A-Z]{4,}").containsMatchIn(it) }, wrong.toString())
+    val otpField = field("Mã OTP email"); val last = otpField.fetchSemanticsNodes().size - 1
+    otpField[last].performTextClearance(); otpField[last].performTextInput(code)
+    compose.onAllNodesWithText("Đăng ký")[compose.onAllNodesWithText("Đăng ký").fetchSemanticsNodes().size - 1].performClick()
+    check("${prefix}3", "Nhập đúng OTP: đăng ký thành công", seeText("Đăng ký thành công", 20_000) || messagesDuring(1).any { it.contains("Đăng ký thành công") }, visibleTexts().take(200))
+    return email
+  }
+
+  @Test
+  fun registrationOtpOffline() {
+    launch()
+    waitForText("Tạo tài khoản mới", 15_000)
+    compose.onNodeWithText("Tạo tài khoản mới").performClick(); settle()
+    type("Email", "offline.e2e.${System.currentTimeMillis() % 1000000}@test.vn")
+    proxy.offline = true
+    compose.onNodeWithText("Gửi mã OTP").performClick()
+    val msgs = messagesDuring(8_000)
+    check("R-off1", "Mất mạng khi bấm Gửi mã OTP: báo lỗi kết nối bằng tiếng Việt", msgs.any { it.contains("kết nối") }, msgs.toString())
+    check("R-off2", "Mất mạng: ô OTP vẫn hiện, nút gửi lại bấm được ngay (không bị đếm ngược)", field("Mã OTP email").fetchSemanticsNodes().isNotEmpty() && compose.onAllNodes(androidx.compose.ui.test.hasText("Gửi lại mã OTP") and isEnabled()).fetchSemanticsNodes().isNotEmpty(), visibleTexts().take(300))
+    proxy.offline = false
+    compose.onNodeWithText("Gửi lại mã OTP").performClick()
+    check("R-off3", "Có mạng lại: gửi được mã", seeText("Gửi lại mã sau", 10_000), visibleTexts().take(300))
   }
 
   private fun signInAfterRegistration(email: String) {
