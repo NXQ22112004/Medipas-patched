@@ -510,7 +510,8 @@ class PatientAdminE2ETest {
     http("POST", "/api/shares/claim", doctor, JSONObject().put("token", state().share?.token))
     waitForText("Yêu cầu chia sẻ hồ sơ", 30_000)
     compose.onAllNodesWithText("Từ chối")[0].tap()
-    val closedShown = seeText("Bạn đã đóng phiên", 20_000)
+    // Once the server answer is loaded the closed screen names the reason ("Bạn đã từ chối yêu cầu").
+    val closedShown = seeText("Bạn đã từ chối yêu cầu", 20_000) || hasText("Bạn đã đóng phiên")
     waitFor(10_000) { array(http("GET", "/api/shares/doctor", doctor)).any { it.getString("id") == second.getString("id") && it.getString("status") != "WAITING_FOR_PATIENT" } }
     val declined = array(http("GET", "/api/shares/doctor", doctor)).firstOrNull { it.getString("id") == second.getString("id") }
     check("S12", "Từ chối yêu cầu: phiên đóng, bác sĩ biết bị từ chối",
